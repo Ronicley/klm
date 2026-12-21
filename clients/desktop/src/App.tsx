@@ -415,15 +415,6 @@ export function App() {
   const activeSubagentId = activeTab.startsWith('subagent:') ? activeTab.slice('subagent:'.length) : '';
   const activeSubagent = sessions.find(item => item.id === activeSubagentId && item.parentId === activeId && item.role === 'subagent');
   const graphRequests = session?.graph?.requests ?? [];
-  const waitingGraphNodes = new Set(graphRequests.filter(item => item.runId === graphRun?.id).map(item => item.nodeId));
-  const graphProgress = graphRun?.active ? [
-    { status: 'Running', ids: graphRun.activeNodeIds.filter(id => !waitingGraphNodes.has(id)) },
-    { status: 'Waiting for input', ids: graphRun.activeNodeIds.filter(id => waitingGraphNodes.has(id)) },
-    { status: 'Collecting', ids: graphRun.collectingJoinIds.filter(id => !graphRun.activeNodeIds.includes(id)) },
-  ].filter(group => group.ids.length).map(group => `${group.status} · ${group.ids.map(id => {
-    const node = graphRun.snapshot.definition.nodes[id];
-    return node?.name || (node?.type === 'join' ? `Join · ${node.agent || id}` : node?.agent || id);
-  }).join(', ')}`) : [];
   useEffect(() => {
     void reloadCatalog().catch(() => {});
   }, [reloadCatalog, selectedGraphId, graphRun?.id, view]);
@@ -734,6 +725,24 @@ export function App() {
       graphControlPending.current.delete(runId);
       setGraphControls(current => ({ ...current, [runId]: { pending: false, error } }));
     }
+  }
+  function renderGraphProgress(target: Session) {
+    const run = target.graph?.run;
+    if (!run?.active) return null;
+    const waiting = new Set(target.graph?.requests.filter(item => item.runId === run.id).map(item => item.nodeId));
+    const progress = [
+      { status: 'Running', ids: run.activeNodeIds.filter(id => !waiting.has(id)) },
+      { status: 'Waiting for input', ids: run.activeNodeIds.filter(id => waiting.has(id)) },
+      { status: 'Collecting', ids: run.collectingJoinIds.filter(id => !run.activeNodeIds.includes(id)) },
+    ].filter(group => group.ids.length).map(group => `${group.status} · ${group.ids.map(id => {
+      const node = run.snapshot.definition.nodes[id];
+      return node?.name || (node?.type === 'join' ? `Join · ${node.agent || id}` : node?.agent || id);
+    }).join(', ')}`);
+    return <div className="chat-graph-progress" role="status" aria-atomic="true">
+      <span className="chat-graph-progress-name">{run.snapshot.definition.name || run.graphId}</span>
+      {(progress.length ? progress : [run.status === 'starting' ? 'Starting' : run.status === 'ending' ? 'Finishing' : run.status === 'running' ? 'Running' : '']).filter(Boolean).map(item => <span key={item}>{item}</span>)}
+      <GraphRunControl run={run} pending={!!graphControls[run.id]?.pending} error={graphControls[run.id]?.error ?? ''} onControl={control => void controlGraph(target.id, run.id, control)} />
+    </div>;
   }
   const streamSet = new Set<string>();
   if (pageVisible) {
@@ -1379,6 +1388,7 @@ export function App() {
           <DelegationRequests key={`delegation-requests/${session.id}`} session={session} projectName={conversationProject?.name ?? ''} onSnapshot={receiveSession} />
           <GraphRequestPages key={`graph-requests/${session.id}`} session={session} projectName={conversationProject?.name ?? ''} onResolved={() => graphRequestResolved(session.id)} />
           <MessageQueue key={`queue/${session.id}`} session={session} disabled={!!pendingSessions[session.id]} onSnapshot={receiveSession} onInterrupt={interruptSubmissions} />
+          {renderGraphProgress(session)}
           {generalConversation && <GeneralHarnessPicker session={session} harnesses={harnesses} disabled={!!pendingSessions[session.id] || generalHarnessBlocked(session) || !!connectionError} onChange={harness => void updateSession(session, 'harness', { harness })} />}
           {generalView && !harnesses.some(harness => harness.id === session.harness && harness.available) && <p role="status" className="form-error">The selected harness is not installed.</p>}
           {!generalView && projectSessionArchived && <div className="archived-conversation-actions"><span>{currentTopic?.archived ? 'Topic archived' : 'Session archived'}</span><Button size="sm" onClick={async () => { if (currentTopic?.archived && project) { const failure = await patchTopic(project.id, currentTopic, { archived: false }); setSessionErrors(current => ({ ...current, [session.id]: failure ?? '' })); } else void patchSession(session, { archived: false }); }}>{currentTopic?.archived ? 'Restore topic' : 'Restore session'}</Button></div>}
@@ -1426,6 +1436,7 @@ export function App() {
         onDraftChange={draft => setDrafts(current => ({ ...current, [mobileChatSession.id]: draft }))} onSend={(draft, mode) => sendMessage(mobileChatSession, draft, [], mode)} onStop={() => void updateSession(mobileChatSession, 'stop', {})}
         onTranscription={text => setDrafts(current => { const draft = current[mobileChatSession.id] ?? { text: '', mentions: [] }; return { ...current, [mobileChatSession.id]: { ...draft, text: `${draft.text}${draft.text ? '\n\n' : ''}${text.trim()}` } }; })}
         onModel={(model, effort) => applyModelSettings(mobileChatSession, model, effort)} onGraph={applyGraph} selectingGraph={!!selectingGraphs[mobileChatSession.id]}
+        graphProgress={renderGraphProgress(mobileChatSession)}
         generalControls={mobileChatSession.role === 'general_agent' ? <GeneralHarnessPicker session={mobileChatSession} harnesses={harnesses} disabled={!!pendingSessions[mobileChatSession.id] || generalHarnessBlocked(mobileChatSession) || !!connectionError} onChange={harness => void updateSession(mobileChatSession, 'harness', { harness })} /> : undefined}
         harnessUnavailable={mobileChatSession.role === 'general_agent' && !harnesses.some(harness => harness.id === mobileChatSession.harness && harness.available)}
         selectedGraphId={graphPreview[mobileChatSession.id] ?? mobileChatSession.graph?.selectedGraphId ?? mobileChatSession.selectedGraphId ?? ''} onSelectGraph={id => void chooseGraph(mobileChatSession.id, id)}
@@ -1452,6 +1463,7 @@ export function App() {
           onDraftChange={draft => setDrafts(current => ({ ...current, [target.id]: draft }))} onSend={(draft, mode) => sendMessage(target, draft, [], mode)} onStop={() => void updateSession(target, 'stop', {})}
           onTranscription={text => setDrafts(current => { const draft = current[target.id] ?? { text: '', mentions: [] }; return { ...current, [target.id]: { ...draft, text: `${draft.text}${draft.text ? '\n\n' : ''}${text.trim()}` } }; })}
           onModel={(model, effort) => applyModelSettings(target, model, effort)} onGraph={applyGraph} selectingGraph={!!selectingGraphs[target.id]}
+          graphProgress={renderGraphProgress(target)}
           generalControls={target.role === 'general_agent' ? <GeneralHarnessPicker session={target} harnesses={harnesses} disabled={!!pendingSessions[target.id] || generalHarnessBlocked(target) || !!connectionError} onChange={harness => void updateSession(target, 'harness', { harness })} /> : undefined}
           harnessUnavailable={target.role === 'general_agent' && !harnesses.some(harness => harness.id === target.harness && harness.available)}
           selectedGraphId={graphPreview[target.id] ?? target.graph?.selectedGraphId ?? target.selectedGraphId ?? ''} onSelectGraph={id => void chooseGraph(target.id, id)}

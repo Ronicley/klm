@@ -17,9 +17,10 @@ type DelegationActions struct {
 }
 
 type DelegationSessionStatus struct {
-	Availability DelegationAvailability `json:"availability"`
-	Waiting      bool                   `json:"waiting"`
-	Actions      DelegationActions      `json:"actions"`
+	Availability DelegationAvailability    `json:"availability"`
+	Waiting      bool                      `json:"waiting"`
+	Actions      DelegationActions         `json:"actions"`
+	Recovery     *DelegationRecoveryTarget `json:"recovery,omitempty"`
 }
 
 func (st *sqliteSessionTx) delegationSessionStatus(owner Session) (*DelegationSessionStatus, error) {
@@ -49,7 +50,14 @@ func (st *sqliteSessionTx) delegationSessionStatus(owner Session) (*DelegationSe
 			return nil, err
 		}
 	}
-	return &DelegationSessionStatus{Availability: delegationAvailability(owner.Role, owner.Harness, native.ID, native.Delegation), Waiting: view.Waiting, Actions: view.Actions}, nil
+	status := &DelegationSessionStatus{Availability: delegationAvailability(owner.Role, owner.Harness, native.ID, native.Delegation), Waiting: view.Waiting, Actions: view.Actions}
+	if batch != nil && owner.Harness == "opencode" && owner.Status != "running" && !archived && automation == nil && batch.Graph == nil && batch.State == DelegationSettled {
+		interrupted := batch.Outcome == DelegationFinalityUnconfirmed && batch.Delivery != DelegationDeliveryInterrupted
+		if interrupted || view.Waiting && (batch.Delivery == DelegationDeliveryUncertain || batch.Delivery == DelegationDeliverySending || batch.Delivery == DelegationDeliveryDelivered) {
+			status.Recovery = &DelegationRecoveryTarget{BatchID: batch.ID, Revision: batch.Revision, Interrupted: interrupted}
+		}
+	}
+	return status, nil
 }
 
 type DelegationBatchView struct {
@@ -113,7 +121,10 @@ func delegationBatchView(batch DelegationBatchRecord, members []DelegationInvoca
 		}
 	}
 	view.Remaining = view.Total - view.Terminal
-	view.Waiting = batch.State != DelegationSettled || batch.Delivery == DelegationDeliveryPending || batch.Delivery == DelegationDeliverySending || batch.Delivery == DelegationDeliveryUncertain
+	view.Waiting = batch.State != DelegationSettled || batch.Delivery == DelegationDeliveryPending || batch.Delivery == DelegationDeliverySending || batch.Delivery == DelegationDeliveryUncertain || batch.Outcome == DelegationFinalityUnconfirmed && batch.Delivery != DelegationDeliveryInterrupted
+	if batch.Delivery == DelegationDeliveryInterrupted {
+		view.Outcome = DelegationInterrupted
+	}
 	view.Actions = DelegationActions{Send: !archived, Queue: !archived, Steer: !archived && owner.Status == "running" && !view.Waiting, Interrupt: !archived && !automation, Settings: !archived && !automation && owner.Status != "running", Stop: true}
 	return view
 }
@@ -251,6 +262,9 @@ func (a *app) readDelegationMembers(ctx context.Context, ownerID, batchID string
 				return err
 			}
 			entry := DelegationChildView{Key: item.Key, BatchID: batch.ID, InvocationID: item.ID, ChildSessionID: item.ChildSessionID, ParentSessionID: ownerID, OwnerConversationID: batch.OwnerConversationID, Title: child.Title, Harness: item.Capture.Config.Harness, Model: item.Capture.Config.Model, Effort: item.Capture.Config.Effort, ExecutionState: item.State, Outcome: item.Outcome, TaskOutcome: item.TaskOutcome, Terminal: item.State == DelegationInvocationTerminal, Error: delegationSummary(item.Error, 1024)}
+			if batch.Delivery == DelegationDeliveryInterrupted && item.Outcome == DelegationFinalityUnconfirmed {
+				entry.Outcome = DelegationInterrupted
+			}
 			if item.Capture.Source != nil {
 				entry.AgentID, entry.AgentName = item.Capture.Source.Source.ID, item.Capture.Source.Name
 			}

@@ -216,7 +216,7 @@ func (b *linkedBridge) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch message.Method {
-	case "klm/delegation/ready", "klm/delegation/gate", "klm/delegation/admit", "klm/delegation/prepared", "klm/delegation/wait", "klm/delegation/cancel":
+	case "klm/delegation/ready", "klm/delegation/gate", "klm/delegation/admit", "klm/delegation/prepared", "klm/delegation/wait", "klm/delegation/cancel", "klm/delegation/failure":
 		if p == nil || (p.harness != "pi" && p.harness != "opencode") {
 			fail(w, 409, "Owned delegation turn is not active.")
 			return

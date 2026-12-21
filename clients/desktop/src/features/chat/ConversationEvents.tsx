@@ -8,6 +8,7 @@ import { SessionEvent } from './SessionEvent';
 import { EventContent } from './EventContent';
 import { DelegationActivity, delegationLabel } from './DelegationActivity';
 import { SubagentActivity } from './SubagentActivity';
+import { FileLinkContext } from './MarkdownLink';
 
 type WorkEvent = EngineEvent & { type: 'reasoning' | 'command' | 'mcp' | 'tool' };
 type TimelineItem = { kind: 'event'; event: EngineEvent } | {
@@ -333,7 +334,7 @@ export function ConversationEvents({ session, subagents, onSnapshot, onEventChan
     }
     return result;
   }, [session.events, incoming]);
-  return <div ref={root} className="conversation-events">
+  return <FileLinkContext.Provider value={{ sessionId: session.id, path: '' }}><div ref={root} className="conversation-events">
     <EventSequence events={visibleEvents} status={timelineStatus} updatedAt={session.updatedAt} showActiveWork={active} activeWorkStartedAt={activeWorkStartedAt} renderEvent={event => event.type === 'consultation'
       ? <ConsultationActivity event={event} output={grouped.get(String(event.data?.requestId)) ?? []} sessionId={session.id} onSnapshot={onSnapshot} />
       : event.type === 'subagent' ? event.data?.managed ? event.data.kind === 'batch' ? <DelegationActivity ownerId={session.id} batchId={String(event.data.batchId)} revision={String(event.data.revision ?? '')} onOpenSubagent={onOpenSubagent} /> : null : <NativeSubagentActivity event={event} session={subagents?.find(item => item.id === event.data?.childSessionId)} onOpen={onOpenSubagent} />
@@ -341,5 +342,5 @@ export function ConversationEvents({ session, subagents, onSnapshot, onEventChan
     {selection && onAskSide && <Button size="sm" className="selection-action" style={{ left: selection.left, top: selection.top }} onPointerDown={event => event.preventDefault()} onClick={() => {
       onAskSide(selection.messageId, selection.passage); setSelection(null); window.getSelection()?.removeAllRanges();
     }}>Ask side agent</Button>}
-  </div>;
+  </div></FileLinkContext.Provider>;
 }

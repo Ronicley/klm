@@ -38,11 +38,12 @@ const (
 	DelegationInterrupted         DelegationOutcome = "interrupted"
 	DelegationFinalityUnconfirmed DelegationOutcome = "finality_unconfirmed"
 
-	DelegationDeliveryPending   DelegationDelivery = "pending"
-	DelegationDeliverySending   DelegationDelivery = "sending"
-	DelegationDeliveryDelivered DelegationDelivery = "delivered"
-	DelegationDeliveryUncertain DelegationDelivery = "uncertain"
-	DelegationDeliveryCancelled DelegationDelivery = "cancelled"
+	DelegationDeliveryPending     DelegationDelivery = "pending"
+	DelegationDeliverySending     DelegationDelivery = "sending"
+	DelegationDeliveryDelivered   DelegationDelivery = "delivered"
+	DelegationDeliveryUncertain   DelegationDelivery = "uncertain"
+	DelegationDeliveryCancelled   DelegationDelivery = "cancelled"
+	DelegationDeliveryInterrupted DelegationDelivery = "interrupted"
 )
 
 // Graph scope belongs to an activation, not merely to a reusable native session.
@@ -194,9 +195,12 @@ func (r DelegationBatchRecord) Validate() error {
 			return errors.New("Settled delegation batch requires its immutable result digest.")
 		}
 		switch r.Delivery {
-		case DelegationDeliveryPending, DelegationDeliverySending, DelegationDeliveryDelivered, DelegationDeliveryUncertain, DelegationDeliveryCancelled:
+		case DelegationDeliveryPending, DelegationDeliverySending, DelegationDeliveryDelivered, DelegationDeliveryUncertain, DelegationDeliveryCancelled, DelegationDeliveryInterrupted:
 		default:
 			return errors.New("Invalid delegation result delivery state.")
+		}
+		if r.Delivery == DelegationDeliveryInterrupted && (r.Outcome != DelegationFinalityUnconfirmed || r.Graph != nil) {
+			return errors.New("Interruption recovery must retain the original unconfirmed ordinary result.")
 		}
 	default:
 		return errors.New("Invalid delegation batch state.")

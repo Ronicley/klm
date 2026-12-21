@@ -37,6 +37,7 @@ for (const role of ['', 'subagent']) {
   assert(!('task' in event.tools) && !('subagent' in event.tools));
   await assert.rejects(hooks['execute.before']({ tool: 'task' }), /unavailable/);
   if (role === '') {
+    assert.equal(tools.get('subagent_run').options.codemode, false, 'delegation must emit its own native result for delivery acknowledgement');
     const result = await tools.get('subagent_run').execute({}, { id: 'owned-call', signal: new AbortController().signal });
     assert.deepEqual(JSON.parse(result.content), { id: 'owned-call', aborted: false });
   } else {
@@ -54,4 +55,35 @@ for (const graph of ['async function graphPlugin() {}', read('opencode-graph-plu
     assert.equal([...generated.matchAll(/export\s+default/g)].length, 1);
   }
 }
+// V2 session.get returns SessionInfo directly, without a data envelope.
+const { default: libraryPolicy } = await import(moduleURL(
+  'async function graphPlugin() {}\nasync function delegationPlugin() {}\n' +
+  policy.replace('/*KLM_PERMISSION_CONFIG*/{}', JSON.stringify({ library: { root: 'managed', skills: [] } })),
+));
+const contextHooks = [];
+let inventory;
+let session = {};
+await libraryPolicy.setup({
+  tool: { async transform() {}, async hook() {}, async list() { return []; } },
+  agent: { async list() { return []; }, async transform() {} },
+  skill: { async list() { return []; }, async transform() {} },
+  plugin: { async list() { return { data: [] }; } },
+  mcp: { async transform() {} },
+  session: {
+    async hook(name, callback) { if (name === 'context') contextHooks.push(callback); },
+    async get({ sessionID }) { assert.equal(sessionID, 'native'); return session; },
+  },
+  rpc: { async register(_definition, methods) { inventory = methods.inventory; } },
+});
+await inventory();
+const restrictSubagent = contextHooks.at(-1);
+const rootEvent = { sessionID: 'native', agent: 'managed', tools: { klm_linked_send: {}, read: {} } };
+await restrictSubagent(rootEvent);
+assert.deepEqual(Object.keys(rootEvent.tools), ['klm_linked_send', 'read']);
+session = { parentID: 'parent' };
+const childEvent = { sessionID: 'native', agent: 'worker', tools: { klm_linked_send: {}, read: {} } };
+await restrictSubagent(childEvent);
+assert.deepEqual(Object.keys(childEvent.tools), ['read']);
+await assert.rejects(restrictSubagent({ ...childEvent, agent: 'managed' }), /cannot use the managed root role/);
+
 console.log('OpenCode V2 plugin composition and delegation checks passed.');

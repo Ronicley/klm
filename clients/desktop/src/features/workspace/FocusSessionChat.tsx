@@ -21,7 +21,7 @@ import { graphListEntry } from '../graphs/files';
 import { IS_MOBILE_HOST } from '../../platform';
 import { subscribeScope } from '../chat/scopedConnection';
 
-export function FocusSessionChat({ session, projectName, subagents, draft, pending, disconnected, error, submissions, onRestoreSubmission, onRetrySubmission, onSnapshot, onHistory, onEventChange, onDraftChange, onTranscription, onSend, onStop, onInterrupt, onModel, onGraph, onSelectGraph, selectingGraph, selectedGraphId, onOpenSubagent, activeSubagentId, onBackToSession, onOpenSession, generalControls, harnessUnavailable = false }: {
+export function FocusSessionChat({ session, projectName, subagents, draft, pending, disconnected, error, submissions, onRestoreSubmission, onRetrySubmission, onSnapshot, onHistory, onEventChange, onDraftChange, onTranscription, onSend, onStop, onInterrupt, onModel, onGraph, onSelectGraph, selectingGraph, selectedGraphId, onOpenSubagent, activeSubagentId, onBackToSession, onOpenSession, generalControls, graphProgress, harnessUnavailable = false }: {
   session: Session; projectName: string; subagents: Session[]; draft: ComposerDraft; pending: boolean; disconnected: boolean; error?: string;
   submissions: LocalSubmission[]; onRestoreSubmission: (item: LocalSubmission) => void; onRetrySubmission: (item: LocalSubmission) => void;
   onSnapshot: (snapshot: SessionResponse) => void; onHistory: (page: EventPage) => void; onEventChange: (id: string, event: EngineEvent) => void;
@@ -29,7 +29,7 @@ export function FocusSessionChat({ session, projectName, subagents, draft, pendi
   onInterrupt: (sessionId: string) => void;
   onModel: (model: string, effort: string) => Promise<boolean>; onGraph: (graph: ConversationGraphState) => void;
   onSelectGraph: (id: string) => void; selectingGraph: boolean; selectedGraphId: string; onOpenSubagent: (id: string) => void;
-  generalControls?: ReactNode; harnessUnavailable?: boolean;
+  generalControls?: ReactNode; graphProgress?: ReactNode; harnessUnavailable?: boolean;
   activeSubagentId: string; onBackToSession: () => void; onOpenSession: (session: Session) => void;
 }) {
   const general = session.role === 'general_agent';
@@ -85,6 +85,7 @@ export function FocusSessionChat({ session, projectName, subagents, draft, pendi
       <MessageQueue session={session} disabled={pending} onSnapshot={onSnapshot} onInterrupt={onInterrupt} />
       {general && generalControls}
       {harnessUnavailable && <p role="status" className="form-error">The selected harness is not installed.</p>}
+      {graphProgress}
       <MessageComposer session={session} onSnapshot={onSnapshot} steeringOnly={session.automation?.status === 'running'} projectId={general ? undefined : session.projectId} placeholder={`Message ${title}`} draft={draft} onDraftChange={onDraftChange} onSend={onSend} onStop={onStop} running={running} disabled={pending || harnessUnavailable}
         onTranscription={onTranscription}
         graphControl={IS_MOBILE_HOST ? undefined : graphControl}

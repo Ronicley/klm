@@ -14,7 +14,7 @@ export function GraphView({ sessionId, graph, agents, visible, run, requests, wi
   sessionId: string; graph: GraphFile; agents: Agent[]; visible: boolean; run?: GraphRunProjection | null;
   requests: GraphRequestProjection[]; windowFocused: boolean; parentFocused: boolean;
   onRequestTarget: (target: HTMLDivElement | null) => void;
-  controlPending: boolean; controlError: string; onControl: (control: 'pause' | 'resume') => void;
+  controlPending: boolean; controlError: string; onControl: (control: 'pause' | 'resume' | 'stop') => void;
 }) {
   const root = useRef<HTMLElement>(null);
   const [measurements, setMeasurements] = useState<Record<string, { width: number; height: number }>>({});

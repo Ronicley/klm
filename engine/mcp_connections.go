@@ -304,10 +304,7 @@ func (a *app) testMCPConnection(w http.ResponseWriter, r *http.Request) {
 	live, err := a.connectMCP(ctx, snapshotMCPConnection(c, MCPSelection{ConnectionID: c.ID}), c.Config.CWD, nil)
 	var catalog *MCPCatalog
 	if err == nil {
-		catalog, err = discoverMCPCatalog(ctx, live.session)
-		if err == nil && live.catalogChanged.Load() {
-			err = errors.New("MCP catalog changed during discovery.")
-		}
+		catalog, err = live.captureCatalog(ctx)
 		err = errors.Join(err, live.close())
 	}
 	message := ""

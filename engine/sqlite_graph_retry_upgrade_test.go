@@ -48,7 +48,7 @@ func TestSQLiteGraphRetrySchemaBackfill(t *testing.T) {
 	if err := s.writer.QueryRowContext(ctx, `SELECT digest,x_retryOperationId FROM data_graph_runs WHERE id=?`, legacy.ID).Scan(&after, &operation); err != nil || before != after || operation != legacy.RetryOperationID {
 		t.Fatal("retry backfill changed content or lost operation identity", before, after, operation, err)
 	}
-	if err := s.writer.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 6 {
+	if err := s.writer.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != sqliteSchemaVersion {
 		t.Fatal(version, err)
 	}
 	if err := s.write(ctx, func(tx *sql.Tx) error {

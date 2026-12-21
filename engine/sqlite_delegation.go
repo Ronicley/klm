@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -211,6 +212,9 @@ func (st *sqliteSessionTx) validateDelegationWrite(table, id, owner string, raw 
 		}
 		old, err := st.delegationBatch(id)
 		if errors.Is(err, sql.ErrNoRows) {
+			if next.Delivery == DelegationDeliveryInterrupted {
+				return errors.New("Interruption recovery requires an existing admitted batch.")
+			}
 			return nil
 		}
 		if err != nil {
@@ -233,14 +237,20 @@ func (st *sqliteSessionTx) validateDelegationWrite(table, id, owner string, raw 
 				return errors.New("Cancellation intent cannot be cleared.")
 			}
 			if next.Delivery != old.Delivery {
-				if _, err := advanceDelegationDelivery(old, next.Delivery); err != nil {
-					return err
+				interruption := st.interruptedDelegationBatch == id && next.Delivery == DelegationDeliveryInterrupted
+				if !interruption && !(st.recoveredDelegationBatch == id && old.Delivery == DelegationDeliveryUncertain && next.Delivery == DelegationDeliveryDelivered) {
+					if _, err := advanceDelegationDelivery(old, next.Delivery); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	case "delegation_invocations":
 		var next DelegationInvocationRecord
-		if err := json.Unmarshal(raw, &next); err != nil {
+		// Match decodeSQLiteRecord for numeric limits in captured MCP schemas.
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&next); err != nil {
 			return err
 		}
 		if next.ID != id {
@@ -322,8 +332,11 @@ func (st *sqliteSessionTx) validateDelegationWrite(table, id, owner string, raw 
 			if !sameDelegationStoredCallIdentity(previous, next) {
 				return errors.New("Accepted native call alias identity is immutable.")
 			}
-			if err := validateDelegationAliasDelivery(previousRaw, raw); err != nil {
-				return err
+			interruption := st.interruptedDelegationBatch == owner && previous.Delivery == DelegationDeliveryUncertain && next.Delivery == DelegationDeliveryCancelled
+			if !interruption && !(st.recoveredDelegationBatch == owner && previous.Delivery == DelegationDeliveryUncertain && next.Delivery == DelegationDeliveryDelivered) {
+				if err := validateDelegationAliasDelivery(previousRaw, raw); err != nil {
+					return err
+				}
 			}
 		} else {
 			if err := validateDelegationAliasDelivery([]byte(`{}`), raw); err != nil {

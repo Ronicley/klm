@@ -22,6 +22,42 @@ func openCodeV2Rules(value any) []any {
 	return rules
 }
 
+func openCodeV2LegacyPermissions(value any) ([]any, error) {
+	permissions, ok := permissionObject(value).(openCodeOrderedObject)
+	if !ok {
+		return nil, errors.New("Invalid legacy OpenCode permission configuration.")
+	}
+	rules := []any{}
+	add := func(action, resource string, value any) error {
+		effect, ok := value.(string)
+		if !ok || !slices.Contains([]string{"allow", "deny", "ask"}, effect) {
+			return errors.New("Invalid legacy OpenCode permission effect.")
+		}
+		switch action {
+		case "bash":
+			action = "shell"
+		case "task":
+			action = "subagent"
+		case "write", "patch":
+			action = "edit"
+		}
+		rules = append(rules, map[string]any{"action": action, "resource": resource, "effect": effect})
+		return nil
+	}
+	for _, permission := range permissions {
+		if patterns, ok := permission.value.(openCodeOrderedObject); ok {
+			for _, pattern := range patterns {
+				if err := add(permission.key, pattern.key, pattern.value); err != nil {
+					return nil, err
+				}
+			}
+		} else if err := add(permission.key, "*", permission.value); err != nil {
+			return nil, err
+		}
+	}
+	return rules, nil
+}
+
 func openCodeV2ConfigReferences(value any, dir string) any {
 	value = rewriteOpenCodeFileReferences(value, dir)
 	var expand func(any) any
@@ -67,12 +103,27 @@ func openCodeV2LibraryProjection(cwd string) (map[string]any, error) {
 	var instructions []string
 	var policies []any
 	merge := func(data []byte, dir string) error {
+		data = jsonc.ToJSON(data)
 		var cfg map[string]any
-		if json.Unmarshal(jsonc.ToJSON(data), &cfg) != nil || cfg == nil {
+		if json.Unmarshal(data, &cfg) != nil || cfg == nil {
 			return errors.New("Cannot parse native OpenCode V2 configuration for managed execution.")
 		}
+		// V2 accepts legacy permissions; native rules win within the same document.
+		if _, native := cfg["permissions"]; !native {
+			if _, legacy := cfg["permission"]; legacy {
+				ordered, err := readOpenCodeOrderedJSON(data)
+				if err != nil {
+					return err
+				}
+				value, _ := ordered.get("permission")
+				cfg["permissions"], err = openCodeV2LegacyPermissions(value)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		// Do not silently discard restrictions from an unimplemented legacy format.
-		for _, key := range []string{"provider", "permission", "tools", "agent", "mode", "enabled_providers", "disabled_providers", "small_model"} {
+		for _, key := range []string{"provider", "tools", "agent", "mode", "enabled_providers", "disabled_providers", "small_model"} {
 			if _, exists := cfg[key]; exists {
 				return fmt.Errorf("Managed OpenCode V2 Library requires native V2 configuration for %s; the source file remains unchanged.", key)
 			}
@@ -202,16 +253,28 @@ func openCodeV2LibraryProjection(cwd string) (map[string]any, error) {
 	if !projectDisabled {
 		sourceDirs = append(sourceDirs, openCodeV2ProjectConfigDirs(ancestors)...)
 	}
+	managedAgents := []string{"build", "plan", "general", "explore", "compaction", "title", "summary"}
 	for _, dir := range sourceDirs {
 		for _, name := range []string{"agent", "agents", "mode", "modes"} {
 			files, err := os.ReadDir(filepath.Join(dir, name))
-			if err != nil && !os.IsNotExist(err) || len(files) > 0 {
-				return nil, errors.New("Managed OpenCode V2 Library cannot project file-based native agents; use native V2 agents configuration.")
+			if err != nil && !os.IsNotExist(err) {
+				return nil, errors.New("Cannot inspect native OpenCode agent overrides for managed execution.")
+			}
+			// Custom agents are not imported; only overrides of managed IDs matter.
+			for _, file := range files {
+				if file.IsDir() {
+					continue
+				}
+				for _, id := range managedAgents {
+					if strings.EqualFold(file.Name(), id+".md") {
+						return nil, errors.New("Managed OpenCode V2 cannot project file-based overrides of built-in agents; use native V2 agents configuration for those overrides.")
+					}
+				}
 			}
 		}
 	}
 	for id, raw := range object(result["agents"]) {
-		if !slices.Contains([]string{"build", "plan", "general", "explore", "compaction", "title", "summary"}, id) {
+		if !slices.Contains(managedAgents, id) {
 			delete(object(result["agents"]), id)
 			continue
 		}

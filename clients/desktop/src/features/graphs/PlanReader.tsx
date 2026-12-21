@@ -26,14 +26,14 @@ function speechChunks(text: string): string[] {
   return chunks;
 }
 
-export function PlanReader({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
+export function PlanReader({ title, text, onClose, initialMode = 'reading' }: { title: string; text: string; onClose: () => void; initialMode?: 'reading' | 'plain' }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const rendered = useRef<HTMLDivElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const controller = useRef<AbortController | null>(null);
   const audioURL = useRef('');
   const chunks = useRef<string[]>([]);
-  const [mode, setMode] = useState<'reading' | 'plain'>('reading');
+  const [mode, setMode] = useState<'reading' | 'plain'>(initialMode);
   const [fontSize, setFontSize] = useState('18');
   const [width, setWidth] = useState('comfortable');
   const [voice, setVoice] = useState('marin');

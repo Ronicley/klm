@@ -774,8 +774,9 @@ conversations retain the fork's V2 interpretation. To continue an existing
 conversation, select its original version; create a new conversation for the other
 version. Runtime behavior with real V1/V2 installations requires human validation.
 Managed Library execution supports the pinned V1 profile and OpenCode V2 2.2.7
-with native V2 configuration. V2 captures the same external selections, uses only
-owned authenticated gateways and verifies the effective catalog before prompting.
+with native V2 configuration and compatible top-level legacy permissions. V2
+captures the same external selections, uses only owned authenticated gateways and
+verifies the effective catalog before prompting.
 Other versions or unsupported configuration sources fail preparation, without
 removing selections or changing protocol. Source and non-model probe evidence are
 recorded in `UPSTREAM_0_6_8_INTEGRATION.md`; real model execution still needs acceptance.
@@ -804,7 +805,7 @@ limits are in `LINUX_VPS_IMPLEMENTATION_PROGRESS.md`.
 Settings → **Harnesses** shows Pi, OpenCode and Codex versions and effective
 executable paths, with individual confirmed global Install actions on the engine
 computer. Targets are `@earendil-works/pi-coding-agent@0.85.1`,
-`opencode-ai@1.18.35` and `@openai/codex@0.153.4`. Ordinary npm global installations
+`opencode-ai@1.18.35` and `@openai/codex@0.178.0`. Ordinary npm global installations
 and the engine user's native provider/auth configuration are retained. Installation
 does not select a harness or create/start a conversation.
 
@@ -856,7 +857,7 @@ Captured selections are available read-only in node activity. Legacy runs remain
 readable without being relabeled as exclusively managed.
 
 Managed Windows profiles target **Pi 0.85.1**, **OpenCode 1.18.35 / V2 2.2.7** and
-**Codex 0.153.4**, with version/preparation gates and effective catalog checks before
+**Codex 0.178.0**, with version/preparation gates and effective catalog checks before
 prompting. Pi uses explicit snapshot paths and its owned extension. OpenCode uses
 a private discovery/config root, projects provider/model/instruction/native
 permission settings, disables unrelated project/external skill discovery, and
@@ -874,9 +875,14 @@ It excludes native MCP/plugin discovery, filters skills to exact captured IDs an
 paths, and seals root/child rules after built-in configuration plugins initialize.
 Only the root can access internal skills and conversation-role tools; external
 Library tools remain separate, including under YOLO. Native administration tools
-are absent from this managed catalog. Legacy-format provider/permission/agent
-configuration, file-based agents, custom root agents and remote/admin-managed
-configuration are explicitly unsupported rather than partly imported. The native
+are absent from this managed catalog. Top-level legacy `permission` settings
+are translated to ordered V2 rules without rewriting the source. Native
+`permissions` take precedence within the same document. Custom native agent
+definitions remain outside the managed catalog; their files may exist without
+blocking Library execution. File-based overrides of managed built-in agents still
+fail preparation rather than silently losing restrictions. Legacy provider/agent
+configuration, custom root agents and remote/admin-managed configuration are
+explicitly unsupported rather than partly imported. The native
 database, provider authentication and execution directory remain unchanged.
 
 Codex keeps its native home/auth/history and approval/sandbox flow, disables native
@@ -1451,6 +1457,38 @@ through the actual owner with exact request/grant scope; child histories are
 read-only. Unconfirmed native/process/tool finality retains quarantine and blocks
 continuation. Restart invalidates interrupted work without replay. A chat Stop
 continues to leave independent graph execution alone.
+
+An inactive OpenCode main, side or general conversation with settled children and
+unconfirmed result delivery offers **Recover session** above its composer. This
+explicit action verifies every outstanding native call against the adapter's
+persisted native tool-result events and the immutable consolidated-result digest.
+It accepts direct `subagent_run` results and retained Code Mode `execute` results.
+All children must have confirmed native/process/tool finality and released leases.
+Recovery atomically records the evidence and delivery acknowledgement, preserves
+history and native identity, and returns the conversation to idle. It does not
+submit a prompt, replay queued messages, rerun children or resume a graph. Missing
+or changed evidence, active work and graph-owned batches stay blocked.
+
+The same recovery surface also offers explicit acceptance of an interrupted
+OpenCode child, distinct from confirming a delivered result. It requires the
+original native identities, durable confirmation that every child process drained
+and every tool settled without uncertain remote calls, and no retained or active
+parent/child runtime. The action records an interruption receipt and returns only
+the parent to idle; the original result/finality and quarantined child leases stay
+unchanged and cannot be silently reused. The UI says Interrupted, never Completed.
+New batches may use fresh children, but the recovered operation ID cannot replay.
+No prompt, queue item or graph is resumed automatically.
+
+Delegation wrappers report the first bounded error, phase and error class through
+their private bridge before cancelling children or interrupting the native parent.
+The engine preserves that cause in history and its log, redacts bridge capabilities,
+and retains it when a later native abort would otherwise mask the failure. Reporting
+is bounded/best-effort and never disables the stop barrier or retries admission.
+
+SQLite publication schema 7 changes only the active-parent eligibility index,
+without rewriting history or terminal results. Earlier engines reject this schema;
+downgrade requires a deliberate compatible pre-upgrade backup, not reusing the
+upgraded database or silently discarding later work.
 
 Pi/OpenCode use owned local wrappers with native delegation suppressed. Codex
 registers the v1 dynamic tool only on newly created instrumented native threads;

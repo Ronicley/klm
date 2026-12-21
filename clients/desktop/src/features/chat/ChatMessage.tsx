@@ -2,26 +2,15 @@ import { Atom, Check, Copy, FilePenLine, FileText, RotateCcw, Star } from 'lucid
 import { memo, useMemo, useState } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { invoke } from '@tauri-apps/api/core';
-import { IS_DESKTOP } from '../../platform';
 import { IconButton } from '../../design-system/Button';
 import type { Message } from '../workspace/demo';
 import { MentionText } from './MentionText';
 import { FileAttachments } from './FileAttachments';
 import { Flowchart } from './Flowchart';
 import { normalizeFlowchartMarkdown } from './flowchartMarkdown';
+import { MarkdownLink, markdownUrl } from './MarkdownLink';
 
 const markdownPlugins = [remarkGfm];
-function MarkdownLink({ href, children }: React.ComponentProps<'a'>) {
-  const [failed, setFailed] = useState(false);
-  return <><a href={href || undefined} target={href?.startsWith('#') ? undefined : '_blank'} rel="noopener noreferrer" onClick={event => {
-    if (!IS_DESKTOP || !href || href.startsWith('#')) return;
-    event.preventDefault();
-    setFailed(false);
-    void invoke('open_external_url', { url: new URL(href, window.location.href).href }).catch(() => setFailed(true));
-  }}>{children}</a>{failed && <span role="alert"> Could not open link. Try again.</span>}</>;
-}
-
 const markdownComponents: Components = {
   a: ({ href, children }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
   // Model-generated images must not trigger unsolicited external requests.
@@ -64,11 +53,11 @@ const inlineMarkdownComponents: Components = {
 
 export const MarkdownContent = memo(function MarkdownContent({ text, className = '' }: { text: string; className?: string }) {
   const markdown = useMemo(() => normalizeFlowchartMarkdown(text), [text]);
-  return <div className={`markdown-body ${className}`.trim()}><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{markdown}</Markdown></div>;
+  return <div className={`markdown-body ${className}`.trim()}><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} urlTransform={markdownUrl} skipHtml>{markdown}</Markdown></div>;
 });
 
 export const InlineMarkdownContent = memo(function InlineMarkdownContent({ text }: { text: string }) {
-  return <Markdown remarkPlugins={markdownPlugins} components={inlineMarkdownComponents} skipHtml>{text}</Markdown>;
+  return <Markdown remarkPlugins={markdownPlugins} components={inlineMarkdownComponents} urlTransform={markdownUrl} skipHtml>{text}</Markdown>;
 });
 
 export function ChatMessage({ message, onFavorite, onRevert, senderLabel, editable = false }: { message: Message; onFavorite?: (favorite: boolean) => Promise<void>; onRevert?: (text?: string) => Promise<void>; senderLabel?: string; editable?: boolean }) {

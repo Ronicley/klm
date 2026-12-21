@@ -1975,7 +1975,7 @@ select them per conversation or agent. Installation does not activate a skill.
   `<library-parent>/skill-library-trash/<operation-id>` after reference validation.
 
 Validated startup/catalog profiles on Windows target **Pi 0.85.1**, **OpenCode
-1.18.35** and **Codex 0.153.4**. Other versions fail the managed preflight rather
+1.18.35** and **Codex 0.178.0**. Other versions fail the managed preflight rather
 than assuming compatibility. This is protocol/fixture validation, not end-to-end
 model/human acceptance. Pi discovery retains its explicit selected snapshot paths.
 
@@ -2165,7 +2165,7 @@ Settings → Harnesses installs one selected package on the **engine computer**:
 | --- | --- |
 | Pi | `@earendil-works/pi-coding-agent@0.85.1` |
 | OpenCode | `opencode-ai@1.18.35` |
-| Codex | `@openai/codex@0.153.4` |
+| Codex | `@openai/codex@0.178.0` |
 
 The paired-client API uses the existing authentication/origin/CSRF contract:
 

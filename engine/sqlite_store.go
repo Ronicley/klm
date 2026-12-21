@@ -17,7 +17,7 @@ import (
 
 const (
 	sqliteApplicationID = 0x4b4c4d31 // KLM1; independent of product version.
-	sqliteSchemaVersion = 6          // Indexed identities for imported graph retries.
+	sqliteSchemaVersion = 7          // Explicit interrupted-delegation recovery retains original result evidence.
 	sqliteReaderLimit   = 4
 )
 
@@ -164,6 +164,9 @@ func (s *sqliteStore) enableRuntime(ctx context.Context) error {
 		return err
 	}
 	if err := s.upgradeGraphRetrySchema(ctx); err != nil {
+		return err
+	}
+	if err := s.upgradeDelegationInterruptionSchema(ctx); err != nil {
 		return err
 	}
 	if err := s.upgradeAgentReferenceIndexes(ctx); err != nil {

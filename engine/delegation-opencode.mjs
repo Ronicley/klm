@@ -13,6 +13,8 @@ export async function setupV2(context) {
       name: delegationMetadata.name,
       description: delegationMetadata.description,
       input: delegationMetadata.schema,
+      // Delivery acknowledgement requires a native subagent_run result, not an execute wrapper.
+      options: { codemode: false },
       async execute(request, ctx) {
         try {
           const result = await transport.execute(request, ctx.id, ctx.signal);

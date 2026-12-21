@@ -44,12 +44,34 @@ function validateResult(result, request, batchId) {
 }
 
 export function createDelegationTransport(config) {
-  let ready = false, active, fatalStop;
+  let ready = false, active, fatalStop, failureReport;
   const fatalSignal = new AbortController();
   if (!delegationParentEligible(config.parentRole)) throw new Error('Leaf roles cannot own delegation transport.');
   const endpoint = new URL(config.bridgeUrl);
   if (endpoint.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(endpoint.hostname) || !endpoint.port || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || !text(config.bridgeToken, 4096)) throw new Error('Delegation requires the owned literal-loopback capability.');
+  async function reportFailure(error, phase, params = {}) {
+    if (error.delegationInputRejected) return;
+    if (!failureReport) failureReport = fetch(endpoint, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + config.bridgeToken },
+      body: JSON.stringify({ jsonrpc: '2.0', id: crypto.randomUUID(), method: 'klm/delegation/failure', params: {
+        batchId: params.batchId ?? active?.batchId, nativeCallId: params.nativeCallId ?? active?.nativeCallId,
+        phase, name: String(error.name || 'Error').slice(0, 80), message: String(error.message || 'Delegation transport failed.').slice(0, 500),
+      } }),
+      // Logging must survive the original timeout/cancellation and fatal latch.
+      signal: AbortSignal.timeout(3000),
+    }).then(response => response.body?.cancel()).catch(() => {});
+    await failureReport;
+  }
   async function rpc(method, params, signal, budget = 10000) {
+    try { return await requestRPC(method, params, signal, budget); }
+    catch (error) {
+      if (method === 'klm/delegation/cancel' || error.delegationInputRejected) throw error;
+      const failure = requireOwnerStop(error);
+      await reportFailure(error, method, params);
+      throw failure;
+    }
+  }
+  async function requestRPC(method, params, signal, budget) {
     const signals = [AbortSignal.timeout(budget)];
     if (signal) signals.push(signal);
     if (method !== 'klm/delegation/cancel') signals.push(fatalSignal.signal);
@@ -96,7 +118,11 @@ export function createDelegationTransport(config) {
       assertNotStopped();
       if (response.version !== 1 || response.specDigest !== delegationMetadata.specDigest || response.maxChildren !== 8 || response.maxConcurrency !== 4 || response.activeBatchLimit !== 1) throw new Error('Delegation runtime/schema handshake failed.');
       ready = true;
-    } catch (error) { throw requireOwnerStop(error); }
+    } catch (error) {
+      const failure = requireOwnerStop(error);
+      await reportFailure(error, 'handshake');
+      throw failure;
+    }
   }
   async function admissionReady(request, nativeCallId, signal) {
     let response = await rpc('klm/delegation/admit', { version: 1, nativeCallId, specDigest: delegationMetadata.specDigest, request }, signal);
@@ -147,13 +173,14 @@ export function createDelegationTransport(config) {
       } catch (error) {
         if (!fatalStop && !accepted && error.delegationInputRejected) throw error;
         const failure = requireOwnerStop(error);
+        await reportFailure(error, 'execute', { nativeCallId });
         await cancelBestEffort(existing);
         throw failure;
       } finally {
         if (--existing.users === 0 && active === existing) active = undefined;
       }
     }
-    const execution = { fingerprint, users: 1 };
+    const execution = { fingerprint, users: 1, nativeCallId };
     active = execution;
     const operation = (async () => {
       await ensureReady(signal);
@@ -182,6 +209,7 @@ export function createDelegationTransport(config) {
     catch (error) {
       if (!fatalStop && !execution.batchId && error.delegationInputRejected) throw error;
       const failure = requireOwnerStop(error); // Arm synchronously, BEFORE cancel/abort awaits.
+      await reportFailure(error, 'execute', { nativeCallId });
       await cancelBestEffort(execution);
       throw failure;
     } finally {
@@ -200,7 +228,11 @@ export function createDelegationTransport(config) {
       const admission = await rpc('klm/delegation/gate', { tool }, signal);
       assertNotStopped();
       if (admission.allowed !== true) throw new Error('Owned runtime refused parent tool admission.');
-    } catch (error) { throw requireOwnerStop(error); }
+    } catch (error) {
+      const failure = requireOwnerStop(error);
+      await reportFailure(error, 'gate');
+      throw failure;
+    }
   }
   function assertCanContinue() {
     assertNotStopped();

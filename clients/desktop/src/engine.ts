@@ -81,7 +81,7 @@ export type SessionUsage = {
 
 export type QueuedMessage = { id: string; text: string; mode: "queue" | "steer" | "interrupt"; status: "queued" | "steering" | "sending" | "accepted" | "interrupting" | "paused" | "uncertain"; error?: string; files?: ChatFile[]; images?: ChatImage[]; origin?: { sessionId: string; title: string; kind?: 'instruction' | 'question_answer' } };
 export type Session = {
-	delegation?: { availability: { available: boolean; code?: string; detail?: string }; waiting: boolean; actions: DelegationActions };
+	delegation?: { availability: { available: boolean; code?: string; detail?: string }; waiting: boolean; actions: DelegationActions; recovery?: { batchId: string; revision: string; interrupted?: boolean } };
   agentConfig?: AgentConfigSummary;
 	metadataOnly?: boolean;
 	detailLoaded?: boolean;

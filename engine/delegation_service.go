@@ -42,12 +42,13 @@ type delegationExecution struct {
 	runner delegationChildRunner
 	wg     sync.WaitGroup
 	// app.mu protects these fields; no lock is held through discovery/native I/O.
-	closed       bool
-	fatal        error
-	preparing    *delegationPreparation
-	preparations map[string]*delegationPreparation
-	changed      chan struct{}
-	parentTurnID string
+	closed           bool
+	fatal            error
+	transportFailure error
+	preparing        *delegationPreparation
+	preparations     map[string]*delegationPreparation
+	changed          chan struct{}
+	parentTurnID     string
 }
 
 type DelegationPrepareReply struct {
@@ -138,6 +139,9 @@ func (c *delegationExecution) prepare(request DelegationRunRequest, callID, nati
 		}
 		if !c.ownsBatch(*existing) {
 			return delegationRejected("operation_conflict", "operationId belongs to another graph activation/turn.")
+		}
+		if existing.Delivery == DelegationDeliveryInterrupted {
+			return delegationRejected("operation_conflict", "This operation was recovered as interrupted and cannot be replayed. Use a new operationId only for newly requested work.")
 		}
 		active, err := st.activeDelegation(c.parent.id)
 		if err != nil {
@@ -446,7 +450,7 @@ func (c *delegationExecution) close() error {
 	select {
 	case <-done:
 		a.mu.Lock()
-		err := c.fatal
+		err := errors.Join(c.transportFailure, c.fatal)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		premature := false
 		cleanupErr := a.persistSQLLocked(ctx, func(st *sqliteSessionTx) error {

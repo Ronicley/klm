@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Check layout before any upgrade. The independently developed agents source
@@ -55,6 +56,15 @@ func (s *sqliteStore) validatePublicationSchemaLayout(ctx context.Context) error
 		}
 		if columns != 1 || indexes != 1 {
 			return errors.New("SQLite publication schema 6 has an incompatible graph retry layout; explicit migration required.")
+		}
+	}
+	if version >= 7 {
+		var ddl string
+		if err := s.writer.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='index' AND name='data_delegation_batches_active_parent'`).Scan(&ddl); err != nil {
+			return err
+		}
+		if !strings.Contains(ddl, "x_delivery<>'interrupted'") {
+			return errors.New("SQLite publication schema 7 has an incompatible delegation recovery index.")
 		}
 	}
 	return nil

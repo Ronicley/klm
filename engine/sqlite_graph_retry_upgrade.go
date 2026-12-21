@@ -14,7 +14,7 @@ func (s *sqliteStore) upgradeGraphRetrySchema(ctx context.Context) error {
 		if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 			return err
 		}
-		if version == 6 {
+		if version >= 6 && version <= sqliteSchemaVersion {
 			return nil
 		}
 		if version != 5 {

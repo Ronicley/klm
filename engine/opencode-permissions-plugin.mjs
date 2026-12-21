@@ -41,7 +41,7 @@ export default {
         }
       });
       await ctx.session.hook("context", async event => {
-        const session = (await ctx.session.get({ sessionID: event.sessionID })).data;
+        const session = await ctx.session.get({ sessionID: event.sessionID });
         if (session.parentID) {
           if (event.agent === library.root) throw new Error("Native subagents cannot use the managed root role.");
           for (const name of Object.keys(event.tools)) if (name.startsWith("klm_linked_")) delete event.tools[name];

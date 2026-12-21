@@ -66,6 +66,15 @@ func (p *adapter) delegationRPC(ctx context.Context, method string, raw json.Raw
 		return nil, errors.New("Delegation is unavailable to this native history/role.")
 	}
 	switch method {
+	case "klm/delegation/failure":
+		var args DelegationTransportFailure
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+		if err := c.recordTransportFailure(args); err != nil {
+			return nil, err
+		}
+		return map[string]any{"recorded": true}, nil
 	case "klm/delegation/ready":
 		var args struct {
 			Version    int    `json:"version"`

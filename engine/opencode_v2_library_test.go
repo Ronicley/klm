@@ -33,6 +33,8 @@ func TestOpenCodeV2LibraryProjection(t *testing.T) {
 	write(filepath.Join(cwd, "AGENTS.md"), "nested")
 	write(filepath.Join(cwd, "CLAUDE.md"), "not V2 instructions")
 	write(filepath.Join(filepath.Dir(cwd), "rules.md"), "configured")
+	write(filepath.Join(config, "agents", "cavecrew-builder.md"), "---\nmode: subagent\npermission:\n  edit: allow\n---\nUnselected native agent\n")
+	write(filepath.Join(cwd, ".opencode", "agents", "team", "build.md"), "---\nmode: subagent\n---\nNested custom agent, not the managed build ID\n")
 	write(filepath.Join(config, "opencode.json"), `{"permissions":[{"action":"shell","resource":"*","effect":"deny"}],"policies":[{"action":"provider.use","resource":"fixture","effect":"deny"}],"mcp":{"servers":{"not-selected":{"type":"local","command":["forbidden"]}}},"plugins":["forbidden"],"providers":{"fixture":{"settings":{"apiKey":"{file:token}"}}}}`)
 	write(filepath.Join(filepath.Dir(cwd), ".opencode", "opencode.json"), `{"default_agent":"plan","permissions":[{"action":"read","resource":"*.env","effect":"deny"}],"instructions":["rules.md"],"policies":[{"action":"provider.use","resource":"fixture","effect":"allow"}]}`)
 	t.Setenv("HOME", home)
@@ -57,10 +59,46 @@ func TestOpenCodeV2LibraryProjection(t *testing.T) {
 	if len(rules) != 2 || str(object(rules[0]), "action") != "shell" || str(object(policies[len(policies)-1]), "effect") != "deny" {
 		t.Fatal("native permission/policy precedence lost", got)
 	}
-	for _, content := range []string{`{"permission":{"bash":"deny"}}`, `{"default_agent":"custom"}`, `{"agents":{"plan":{"permission":{"edit":"deny"}}}}`} {
+	for _, content := range []string{`{"permission":{"bash":true}}`, `{"default_agent":"custom"}`, `{"agents":{"plan":{"permission":{"edit":"deny"}}}}`} {
 		t.Setenv("OPENCODE_CONFIG_CONTENT", content)
 		if _, err := openCodeV2LibraryProjection(cwd); err == nil {
 			t.Fatal("unsupported native config admitted", content)
+		}
+	}
+	for _, scenario := range []struct {
+		name, content string
+		want          string
+	}{
+		{"reported config", `{"permission":{"bash":"allow"}}`, `[{"action":"shell","resource":"*","effect":"allow"}]`},
+		{"scalar", `{"permission":"deny"}`, `[{"action":"*","resource":"*","effect":"deny"}]`},
+		{"ordered patterns", `{"permission":{"read":{"*":"allow","*.env":"deny","*.env.example":"allow"}}}`, `[{"action":"read","resource":"*","effect":"allow"},{"action":"read","resource":"*.env","effect":"deny"},{"action":"read","resource":"*.env.example","effect":"allow"}]`},
+		{"renamed actions", `{"permission":{"task":"ask","write":"deny","patch":"deny"}}`, `[{"action":"subagent","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"}]`},
+		{"native precedence", `{"permissions":[{"action":"shell","resource":"*","effect":"ask"}],"permission":{"bash":"allow"}}`, `[{"action":"shell","resource":"*","effect":"ask"}]`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Setenv("OPENCODE_CONFIG_CONTENT", scenario.content)
+			projected, err := openCodeV2LibraryProjection(cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []any
+			if err := json.Unmarshal([]byte(scenario.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if got := openCodeV2Rules(projected["permissions"]); !reflect.DeepEqual(got, append(rules, want...)) {
+				t.Fatalf("permission order/precedence changed: %v", got)
+			}
+		})
+	}
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+	for _, kind := range []string{"agent", "agents", "mode", "modes"} {
+		path := filepath.Join(config, kind, "build.md")
+		write(path, "---\npermissions:\n  - action: edit\n    resource: '*'\n    effect: deny\n---\nNative build override\n")
+		if _, err := openCodeV2LibraryProjection(cwd); err == nil || !strings.Contains(err.Error(), "overrides of built-in agents") {
+			t.Fatalf("native build restrictions silently discarded for %s: %v", kind, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -205,6 +243,9 @@ func TestOpenCodeV2LibraryProbe(t *testing.T) {
 	write(filepath.Join(cwd, ".opencode", "skills", "unselected", "SKILL.md"), "---\nname: unselected\ndescription: forbidden\n---\nForbidden")
 	write(filepath.Join(home, ".agents", "skills", "unselected", "SKILL.md"), "---\nname: unselected\ndescription: forbidden\n---\nForbidden")
 	write(filepath.Join(cwd, "opencode.json"), `{"mcp":{"servers":{"unselected":{"type":"local","command":["not-a-real-executable"]}}}}`)
+	write(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), `{"permission":{"bash":"allow"},"plugin":[],"mcp":{"unselected":{"type":"local","command":["not-a-real-executable"]}}}`)
+	write(filepath.Join(home, ".config", "opencode", "agents", "cavecrew-builder.md"), "---\nmode: subagent\n---\nUnselected global native agent\n")
+	write(filepath.Join(cwd, ".opencode", "agents", "unselected.md"), "---\nmode: subagent\n---\nUnselected project native agent\n")
 	for key, value := range map[string]string{"USERPROFILE": home, "HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_DATA_HOME": filepath.Join(root, "data"), "XDG_CACHE_HOME": filepath.Join(root, "cache"), "XDG_STATE_HOME": filepath.Join(root, "state"), "OPENCODE_TEST_HOME": home, "KLM_USER_SKILLS_DIR": filepath.Join(root, "user-skills"), "ProgramData": filepath.Join(root, "program-data")} {
 		t.Setenv(key, value)
 	}
@@ -219,7 +260,7 @@ func TestOpenCodeV2LibraryProbe(t *testing.T) {
 		yolo := scenario.yolo
 		settings := map[string]any{"default_agent": scenario.agent}
 		if scenario.denied {
-			settings["permissions"] = []any{map[string]any{"action": "skill", "resource": "selected", "effect": "deny"}}
+			settings["permission"] = map[string]any{"skill": map[string]any{"selected": "deny"}}
 		}
 		encoded, _ := json.Marshal(settings)
 		t.Setenv("OPENCODE_CONFIG_CONTENT", string(encoded))
@@ -274,6 +315,35 @@ func TestOpenCodeV2LibraryProbe(t *testing.T) {
 		data, _ := json.Marshal(cfg)
 		if !strings.Contains(string(data), "AGENTS.md") {
 			t.Fatal("repository instructions missing")
+		}
+		var nativeAgents []struct{ ID string }
+		if err := server.h.json(ctx, http.MethodGet, "/api/agent", nil, &nativeAgents); err != nil {
+			t.Fatal(err)
+		}
+		for _, agent := range nativeAgents {
+			if agent.ID == "cavecrew-builder" || agent.ID == "unselected" {
+				t.Fatal("unselected file-based native agent leaked into managed execution")
+			}
+		}
+		if !yolo {
+			var agents []struct {
+				ID          string
+				Permissions []struct{ Action, Resource, Effect string }
+			}
+			if err := server.h.json(ctx, http.MethodGet, "/api/agent", nil, &agents); err != nil {
+				t.Fatal(err)
+			}
+			preserved := false
+			for _, agent := range agents {
+				for _, rule := range agent.Permissions {
+					if agent.ID == scenario.agent && rule.Action == "shell" && rule.Resource == "*" && rule.Effect == "allow" {
+						preserved = true
+					}
+				}
+			}
+			if !preserved {
+				t.Fatal("reported legacy bash permission was not applied to the managed root")
+			}
 		}
 		var session map[string]any
 		if nativeID == "" {

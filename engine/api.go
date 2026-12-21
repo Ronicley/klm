@@ -149,6 +149,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/graph/runs/{runId}/nodes/{nodeId}/retry", a.retryGraphNode)
 	mux.HandleFunc("PATCH /api/sessions/{id}/graph", a.selectConversationGraph)
 	mux.HandleFunc("GET /api/sessions/{id}/files/{fileID}", a.chatSessionHandler(a.chatFileContent))
+	mux.HandleFunc("GET /api/sessions/{id}/file", a.chatSessionHandler(a.conversationFile))
 	mux.HandleFunc("GET /api/images/{imageID}", a.getStoredImage)
 	mux.HandleFunc("GET /api/graph-runs/{runID}", a.getGraphRun)
 	mux.HandleFunc("POST /api/sessions/{id}/side", a.chatSessionHandler(a.sideConversation))

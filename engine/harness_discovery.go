@@ -21,10 +21,12 @@ import (
 // selects a package, version, registry, executable argument or download URL.
 type harnessRecipe struct{ ID, Name, Package, Version string }
 
+const codexVersion = "0.178.0"
+
 var harnessRecipes = []harnessRecipe{
 	{"pi", "Pi", "@earendil-works/pi-coding-agent", "0.85.1"},
 	{"opencode", "OpenCode", "opencode-ai", "1.18.35"},
-	{"codex", "Codex", "@openai/codex", "0.153.4"},
+	{"codex", "Codex", "@openai/codex", codexVersion},
 }
 
 func harnessRecipeFor(id string) (harnessRecipe, bool) {

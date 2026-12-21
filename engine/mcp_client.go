@@ -40,14 +40,16 @@ func (e *mcpNotSentError) Error() string { return "MCP request was not sent: " +
 func (e *mcpNotSentError) Unwrap() error { return e.cause }
 
 type mcpLiveConnection struct {
-	catalogChanged atomic.Bool
-	session        *mcp.ClientSession
-	owner          *ownedProcess
-	cmd            *exec.Cmd
-	stop           func() bool
-	once           sync.Once
-	closeErr       error
-	http           *mcpHTTPTransport
+	catalogDirty    atomic.Bool
+	catalogRevision string
+	catalogError    error
+	session         *mcp.ClientSession
+	owner           *ownedProcess
+	cmd             *exec.Cmd
+	stop            func() bool
+	once            sync.Once
+	closeErr        error
+	http            *mcpHTTPTransport
 }
 
 func (c *mcpLiveConnection) close() error {
@@ -222,7 +224,7 @@ func (b *mcpHTTPBody) Close() error {
 func (a *app) connectMCP(ctx context.Context, c MCPConnectionSnapshot, cwd string, p *adapter) (*mcpLiveConnection, error) {
 	live := &mcpLiveConnection{}
 	opts := &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { live.catalogChanged.Store(true) }
+	opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { live.catalogDirty.Store(true) }
 	// Form and URL questions are always routed to a human, including under YOLO.
 	opts.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &mcp.FormElicitationCapabilities{}, URL: &mcp.URLElicitationCapabilities{}}
 	opts.ElicitationHandler = func(requestCtx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
@@ -361,6 +363,40 @@ func discoverMCPCatalog(ctx context.Context, session *mcp.ClientSession) (*MCPCa
 	return catalog, nil
 }
 
+func (c *mcpLiveConnection) captureCatalog(ctx context.Context) (*MCPCatalog, error) {
+	catalog, err := discoverMCPCatalog(ctx, c.session)
+	if err != nil {
+		return nil, err
+	}
+	c.catalogRevision = catalog.Revision
+	return catalog, c.checkCatalog(ctx)
+}
+
+// Capture and checks are serialized with tool calls; notifications only mark the catalog dirty.
+func (c *mcpLiveConnection) checkCatalog(ctx context.Context) error {
+	if c.catalogError != nil {
+		return c.catalogError
+	}
+	if !c.catalogDirty.Swap(false) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	catalog, err := discoverMCPCatalog(ctx, c.session)
+	if err != nil {
+		c.catalogDirty.Store(true)
+		return errors.New("MCP catalog refresh failed. Capabilities could not be confirmed; start a new turn to refresh them.")
+	}
+	if catalog.Revision != c.catalogRevision {
+		c.catalogError = errors.New("MCP catalog changed; start a new turn to capture the new catalog.")
+		return c.catalogError
+	}
+	if c.catalogDirty.Load() {
+		return errors.New("MCP catalog changed during refresh. Capabilities could not be confirmed; start a new turn to refresh them.")
+	}
+	return nil
+}
+
 type mcpRoute struct {
 	connection MCPConnectionSnapshot
 	original   string
@@ -408,10 +444,7 @@ func (p *adapter) prepareMCP() error {
 		live, err := p.app.connectMCP(connectCtx, c, p.cwd, p)
 		var catalog *MCPCatalog
 		if err == nil {
-			catalog, err = discoverMCPCatalog(connectCtx, live.session)
-			if err == nil && live.catalogChanged.Load() {
-				err = errors.New("MCP catalog changed during capture.")
-			}
+			catalog, err = live.captureCatalog(connectCtx)
 		}
 		// Stop only the startup deadline. Stdio lifetime follows the turn, not it.
 		if live != nil && live.stop != nil {
@@ -598,9 +631,6 @@ func (p *adapter) callExternalMCP(ctx context.Context, name string, raw json.Raw
 		return nil, err
 	}
 	live := x.live[route.connection.ID]
-	if live.catalogChanged.Load() {
-		return nil, errors.New("MCP catalog changed. This call was not sent; start a new turn to capture the new catalog.")
-	}
 	x.mu.Lock()
 	if x.closed || x.activeCalls[route.connection.ID] != "" {
 		x.mu.Unlock()
@@ -609,6 +639,9 @@ func (p *adapter) callExternalMCP(ctx context.Context, name string, raw json.Raw
 	x.activeCalls[route.connection.ID] = callID
 	x.mu.Unlock()
 	defer func() { x.mu.Lock(); delete(x.activeCalls, route.connection.ID); x.mu.Unlock() }()
+	if err := live.checkCatalog(ctx); err != nil {
+		return nil, fmt.Errorf("%w This call was not sent.", err)
+	}
 	key := graphMCPCallKey{Session: p.id, Call: callID}
 	if p.graphNode() {
 		p.graph.mu.Lock()
@@ -681,9 +714,11 @@ func (p *adapter) callExternalMCP(ctx context.Context, name string, raw json.Raw
 		}
 		return nil, errors.New("MCP call failed or completion is unconfirmed. It was not retried. Check the server before repeating the operation.")
 	}
-	if result != nil && live.catalogChanged.Load() {
-		result.IsError = true
-		result.Content = append(result.Content, &mcp.TextContent{Text: "The server catalog changed during this call. The returned response is preserved; the call was not repeated. Refresh capabilities on the next turn."})
+	if result != nil {
+		if err := live.checkCatalog(ctx); err != nil {
+			result.IsError = true
+			result.Content = append(result.Content, &mcp.TextContent{Text: err.Error() + " The returned response is preserved; the call was not repeated."})
+		}
 	}
 	return translateMCPResult(result)
 }

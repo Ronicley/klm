@@ -31,18 +31,17 @@ func validateCodexLibraryBinary(b binary) error {
 		if result.(bool) {
 			return nil
 		}
-		return errors.New("Managed Codex Library execution requires the validated Codex 0.153.4 installation.")
+		return errors.New("Managed Codex Library execution requires the validated Codex " + codexVersion + " installation.")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	output, err := probeOutput(ctx, b.node, b.path, append(append([]string{}, b.args...), "--version")...)
-	recipe, _ := harnessRecipeFor("codex")
-	valid := err == nil && strings.TrimSpace(output) == "codex-cli "+recipe.Version
+	valid := err == nil && strings.TrimSpace(output) == "codex-cli "+codexVersion
 	if err == nil {
 		codexLibraryVersions.Store(key, valid)
 	}
 	if !valid {
-		return errors.New("Managed Codex Library execution requires the validated Codex 0.153.4 installation.")
+		return errors.New("Managed Codex Library execution requires the validated Codex " + codexVersion + " installation.")
 	}
 	return nil
 }

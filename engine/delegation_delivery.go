@@ -146,6 +146,8 @@ func (c *delegationExecution) resultSeen(batchID, callID, nativeTurnID string) e
 }
 
 func (c *delegationExecution) wait(ctx context.Context, batchID, revision, callID, nativeTurnID string) (DelegationWaitReply, error) {
+	// Include lock and snapshot time in the poll budget, leaving room before the 10s client deadline.
+	deadline := time.Now().Add(5 * time.Second)
 	a := c.parent.app
 	read := func() (DelegationBatchRecord, <-chan struct{}, error) {
 		a.mu.Lock()
@@ -169,8 +171,9 @@ func (c *delegationExecution) wait(ctx context.Context, batchID, revision, callI
 		return DelegationWaitReply{}, err
 	}
 	if batch.State != DelegationSettled && batch.Revision == revision {
-		timer := time.NewTimer(8 * time.Second)
+		timer := time.NewTimer(time.Until(deadline))
 		defer timer.Stop()
+		// Let the next poll read the new revision and deliver results with a fresh deadline.
 		select {
 		case <-changed:
 		case <-timer.C:
@@ -178,10 +181,6 @@ func (c *delegationExecution) wait(ctx context.Context, batchID, revision, callI
 			return DelegationWaitReply{}, ctx.Err()
 		case <-c.ctx.Done():
 			return DelegationWaitReply{}, c.ctx.Err()
-		}
-		batch, _, err = read()
-		if err != nil {
-			return DelegationWaitReply{}, err
 		}
 	}
 	reply := DelegationWaitReply{Revision: batch.Revision, State: "waiting"}

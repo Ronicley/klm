@@ -172,3 +172,65 @@ history continuation; and selection changes, steering and Stop across complete
 turns. Metadata probes and compilation do not establish those behaviors. Engine
 0.6.11 and desktop 0.6.10 remain installed unchanged. No full suite, review agent,
 installation, commit or push is included in this source-only implementation.
+
+### Legacy permission compatibility correction and local engine 0.6.13
+
+After the user-authorized local installation of engine/desktop 0.6.12, a real
+Library attempt stopped at KLM's blanket rejection of the legacy `permission`
+field. The user's global configuration contains `permission: { bash: "allow" }`;
+OpenCode V2 explicitly supports this syntax. The skill itself was not implicated.
+
+`engine/opencode_v2_library.go` now translates top-level legacy permissions in
+memory into ordered V2 rules, including scalar effects, resource-pattern maps
+and documented action renames. Native `permissions` wins within a document;
+cross-document rule order remains unchanged. Invalid effects still fail closed.
+No user config, selected skill or history is rewritten, and the Library isolation
+gates remain intact. Other unsupported legacy configuration stays explicitly gated.
+
+Focused projection, V1 projection, JavaScript role and disposable native probe
+checks passed (7.839s). They cover the reported config, scalar effects, pattern
+order, action renames and mixed-format precedence. The native probe now uses the
+reported legacy global config shape, verifies its effective `shell: allow` rule,
+retains the existing captured skill/role/gateway checks, and confirms a legacy
+selected-skill deny still blocks preparation. No model request was submitted.
+
+Only the engine was rebuilt and installed as 0.6.13; installer exit code was 0.
+The stopped engine binary/profile backup is under
+`%APPDATA%/klm/backups/pre-legacy-permission-0.6.13-20261111-174025`.
+Database backup hashes match, and backup/live read-only `quick_check` returned
+`ok`. Before/after inventory is unchanged: 3 projects, 99 sessions, 20,214 events,
+13 graph runs, zero automations and one paired client. Installed engine bytes
+match the fixed build. Desktop 0.6.12 kept the same process and executable hash;
+API/frontend startup checks returned 401/200. The user must retry the original
+skill request for real model/harness acceptance. No full suite, commit or push
+was performed for this correction.
+
+### Unrelated native-agent files and local engine 0.6.14
+
+The next real preparation attempt reached an overly broad file-agent guard.
+Three global `cavecrew-*` Markdown agents were present, but those custom native
+agents were never imported by the managed profile. Their presence alone should
+not block a selected KLM Library skill.
+
+The projection now distinguishes unrelated custom files from direct file-based
+overrides of the managed built-in IDs. Custom native agents remain excluded;
+overrides of build/plan/general/explore/maintenance agents still fail closed,
+because their restrictions cannot safely be discarded. No native file is edited
+or enabled, and no new agent loader or native delegation capability is added.
+
+The same four focused checks passed (6.682s). Fixtures include global and project
+custom-agent files alongside the reported legacy permission configuration. The
+native probe verifies those agents do not enter the catalog while selected skills,
+role boundaries and gateways retain their existing checks. Projection regression
+checks cover all four native agent-directory names and reject built-in overrides;
+a nested custom `team/build` definition does not masquerade as the root `build`.
+
+Only engine 0.6.14 was installed, with installer exit code 0. Verified stopped
+engine/profile backup:
+`%APPDATA%/klm/backups/pre-native-agents-0.6.14-20261111-174829`.
+Installed engine bytes match the fixed build; backup/live SQLite `quick_check`
+returned `ok`. Before/after counts match: 3 projects, 99 sessions, 20,216 events,
+13 graph runs, zero automations and one paired client. Desktop 0.6.12 kept its
+process and executable hash. API/frontend checks returned 401/200. Real skill
+execution still requires the user's retry; no model prompt, full suite, commit
+or push was performed.

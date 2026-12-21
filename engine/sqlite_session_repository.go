@@ -22,12 +22,14 @@ type sqliteSessionChanges struct {
 }
 
 type sqliteSessionTx struct {
-	ctx                      context.Context
-	tx                       *sql.Tx
-	changes                  sqliteSessionChanges
-	deletedSessions          map[string]string // Explicit user deletion: session ID -> prior project ID.
-	deletedDelegationRecords map[string]map[string]bool
-	nativeResets             map[string]string // Explicit user reset: session ID -> new archive event ID.
+	ctx                        context.Context
+	tx                         *sql.Tx
+	changes                    sqliteSessionChanges
+	deletedSessions            map[string]string // Explicit user deletion: session ID -> prior project ID.
+	deletedDelegationRecords   map[string]map[string]bool
+	nativeResets               map[string]string // Explicit user reset: session ID -> new archive event ID.
+	recoveredDelegationBatch   string            // Set only after verifying every native result in explicit recovery.
+	interruptedDelegationBatch string            // Explicit recovery backed by durable process/tool shutdown evidence.
 }
 
 // Runtime entry point for an explicit related-record write set. No diskState,
