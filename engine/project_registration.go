@@ -1,12 +1,35 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
+
+// Resolve once so changing the default WSL distribution cannot redirect a saved project.
+func resolveProjectPath(path string) (string, error) {
+	if runtime.GOOS != "windows" || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return path, nil
+	}
+	if strings.ContainsAny(path, "\\\x00\r\n") || len(path) > directoryPathBytes {
+		return "", errors.New("Enter an absolute WSL path using forward slashes.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "wsl.exe", "--cd", "/", "--exec", "/usr/bin/wslpath", "-w", path)
+	configureProcess(cmd)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.New("Could not resolve the folder. Check the default WSL distribution and path.")
+	}
+	return strings.TrimRight(string(out), "\r\n"), nil
+}
 
 // Filesystem validation happens outside app.mu; callers revalidate their scope
 // under the lock before choosing a restoration target and persisting anything.
@@ -14,6 +37,10 @@ func prepareProject(name, path, icon string) (Project, error) {
 	name, ok := cleanLabel(name, 60)
 	if !ok {
 		return Project{}, errors.New("Project name must contain 1 to 60 characters.")
+	}
+	path, err := resolveProjectPath(path)
+	if err != nil {
+		return Project{}, err
 	}
 	folder, err := existingDirectory(path)
 	if err != nil {
@@ -26,7 +53,13 @@ func prepareProject(name, path, icon string) (Project, error) {
 }
 
 func sameProjectFolder(left, right string) bool {
-	return left == right || (runtime.GOOS == "windows" && strings.EqualFold(left, right))
+	if left == right {
+		return true
+	}
+	// WSL can have distinct projects whose names differ only by case.
+	volume := strings.ToLower(filepath.VolumeName(left))
+	return runtime.GOOS == "windows" && !strings.HasPrefix(volume, `\\wsl.localhost\`) &&
+		!strings.HasPrefix(volume, `\\wsl$\`) && strings.EqualFold(left, right)
 }
 
 // Caller holds app.mu. Restoration keeps identity and visual folders; sessions

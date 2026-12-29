@@ -84,7 +84,12 @@ func directoryBrowserError(w http.ResponseWriter, err error) {
 }
 
 func (a *app) filesystemDirectories(w http.ResponseWriter, r *http.Request) {
-	path, valid := browserDirectoryPath(r.URL.Query().Get("path"))
+	resolved, err := resolveProjectPath(r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	path, valid := browserDirectoryPath(resolved)
 	if !valid {
 		fail(w, 400, "Enter an absolute directory path (at most 16 KiB).")
 		return

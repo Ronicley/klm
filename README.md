@@ -61,9 +61,12 @@ device addressing and platform setup.
 
 ## First Slice
 
-- Add a project using the rail's plus button. The engine opens a native Windows
-  directory picker; choose its name and icon, then save. Directory is read-only
-  with a Change directory button. Icons are optional and stored locally.
+- Add a project using the rail's plus button. Enter a name and choose a folder
+  or paste its path into **Project directory**. Icons are optional and stored locally.
+  On Windows, `/home/user/projects/app` opens the original folder in the engine's
+  default WSL distribution. To specify a distribution, paste a path such as
+  `\\wsl.localhost\Ubuntu\home\user\projects\app`. The engine saves the resolved
+  Windows path. Harnesses still run on Windows.
 - Use the compact **New session** shortcut at the top of the sidebar and choose
   Pi, OpenCode, or Codex. Select a
   model and supported effort/variant in the composer picker left of Send. Existing

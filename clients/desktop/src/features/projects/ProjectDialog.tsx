@@ -75,7 +75,7 @@ export function ProjectDialog({ initialFolder, project, onSave, onClose }: {
       <input id="project-name" required maxLength={60} disabled={busy} value={name} onChange={event => setName(event.target.value)} placeholder="e.g. My application" />
       {!project && <><label className="project-field" htmlFor="project-directory">Project directory</label>
       <div className="folder-picker project-directory-field" ref={browseButton}>
-        <input id="project-directory" disabled={busy} value={folder} title={folder} onChange={event => setFolder(event.target.value)} />
+        <input id="project-directory" placeholder="Windows or WSL path" disabled={busy} value={folder} title={folder} onChange={event => setFolder(event.target.value)} />
         <Button disabled={busy} onClick={() => setBrowsing(true)}>Browse directories</Button>
       </div></>}
       {error && <p role="alert" className="form-error">{error}</p>}
