@@ -8,6 +8,7 @@ import { graphDrawing, graphViewport, type GraphFile } from './files';
 import { NodeConfigurationPanel } from './NodeConfigurationPanel';
 import { GraphRunActivity } from './GraphRunActivity';
 import { GraphRunControl } from './GraphRunControl';
+import { GraphResultButton } from './GraphResultButton';
 import { nodeLegacyHandles } from './DynamicHandles';
 
 export function GraphView({ sessionId, graph, agents, visible, run, requests, windowFocused, parentFocused, onRequestTarget, controlPending, controlError, onControl }: {
@@ -87,6 +88,7 @@ export function GraphView({ sessionId, graph, agents, visible, run, requests, wi
       <Background gap={24} size={1} color="var(--color-faint)" />
       <CanvasControls />
       {run?.active && <Panel position="top-left"><GraphRunControl run={run} pending={controlPending} error={controlError} onControl={onControl} /></Panel>}
+      {visible && run && !run.active && <Panel position="top-left"><GraphResultButton key={run.id} runId={run.id} sessionId={sessionId} /></Panel>}
       {visible && inspectedNode && (inspectedNode.type === 'aiAgent' || inspectedNode.type === 'join') && activityRun && <GraphRunActivity key={`${activityRun.id}:${inspectedNode.id}`} sessionId={sessionId} runId={activityRun.id} nodeId={inspectedNode.id} nodeName={inspectedNode.data.name || inspectedNode.id} onClose={closeInspection} hasRequests={requests.length > 0} onRequestTarget={onRequestTarget} />}
       {inspectedNode && !running && !inspectionRun && <Panel position="center-right" className="graph-agent-panel-position"><NodeConfigurationPanel key={inspectedNode.id} node={inspectedNode} nodes={nodes} edges={drawing.edges} onClose={closeInspection} /></Panel>}
     </ReactFlow>}

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { AutoPage } from './features/pagination/AutoPage';
+import { retryRead } from './features/pagination/retryRead';
 import { captureScrollAnchor } from './features/pagination/scrollAnchor';
 import { ArrowLeft, Download, Focus, GitBranch, Maximize2, Minimize2, Minus, PanelLeft, PanelRight, PanelsTopLeft } from 'lucide-react';
 import { IS_DESKTOP, IS_MOBILE_HOST, openContentDownload, openFocus, startWindowDrag } from './platform';
@@ -37,6 +38,7 @@ import { SubagentView } from './features/chat/SubagentView';
 import { GraphPicker } from './features/chat/GraphPicker';
 import { GraphRequestQueue } from './features/graphs/GraphRequestQueue';
 import { GraphRunControl } from './features/graphs/GraphRunControl';
+import { GraphResultButton } from './features/graphs/GraphResultButton';
 import { PermissionCard } from './features/chat/PermissionCard';
 import { QuestionCard } from './features/chat/QuestionCard';
 import { MessageQueue } from './features/chat/MessageQueue';
@@ -149,9 +151,7 @@ export function App() {
   const [projectSearch, setProjectSearch] = useState('');
   const [projectPage, setProjectPage] = useState<{ id: string; next: string; topicsNext: string; busy: boolean }>({ id: '', next: '', topicsNext: '', busy: false });
   const historyAccess = useRef(new Map<string, number>());
-  const projectWindow = useRef({ key: '', pages: 1, start: '' });
-  const topicWindow = useRef({ key: '', cursor: '' });
-  const topicPages = useRef(1);
+  const projectWindow = useRef({ key: '', pages: 1, topicPages: 1 });
   const projectReader = useRef<(() => void) | undefined>(undefined);
   const [projectPagingError, setProjectPagingError] = useState('');
   const sidebarRestore = useRef<(() => void) | undefined>(undefined);
@@ -516,9 +516,9 @@ export function App() {
           for (const [session, items] of Object.entries(restored)) for (const item of items) if (item.status !== 'failed') generalHarnessBlocks.current.set(item.id, session);
         }
         if (identityChanged) {
-          activityBoundary.current = ''; setActivityPages(1); topicPages.current = 1;
+          activityBoundary.current = ''; setActivityPages(1);
           historyAccess.current.clear(); projectMetadataIds.current.clear(); activityIds.current.clear(); metadataPins.current.clear();
-          projectWindow.current = { key: '', pages: 1, start: '' }; topicWindow.current = { key: '', cursor: '' };
+          projectWindow.current = { key: '', pages: 1, topicPages: 1 };
           for (const id of submissionTails.current.keys()) stopVersions.current.set(id, (stopVersions.current.get(id) ?? 0) + 1);
           const restoredNavigation = readWorkspaceNavigation();
           const restoredSubmissions = IS_DESKTOP ? readDraftValue<Record<string, LocalSubmission[]>>(chatDraftKeys.submissions, {}) : readPendingSubmissions();
@@ -590,8 +590,10 @@ export function App() {
     if (!loaded || !pageVisible || generalView || !project) return;
     const id = project.id; const controller = new AbortController(); let pending = false; let again = false;
     const key = `${id}/${projectSearch}`;
-    if (projectWindow.current.key !== key) projectWindow.current = { key, pages: 1, start: '' };
-    if (topicWindow.current.key !== key) { topicWindow.current = { key, cursor: '' }; topicPages.current = 1; }
+    if (projectWindow.current.key !== key) {
+      projectWindow.current = { key, pages: 1, topicPages: 1 };
+      setProjectPagingError('');
+    }
     const boundaries: { sessions?: string; topics?: string } = {};
     async function readWindow() {
       const items: Session[] = []; let next = ''; let consumed = 0;
@@ -600,28 +602,30 @@ export function App() {
         if (page.nextCursor && page.nextCursor === next) throw new Error('Session pagination did not advance. Retry.');
         items.push(...page.items); consumed++; next = page.nextCursor ?? ''; if (!next) break;
       }
-      if (!controller.signal.aborted) projectWindow.current.pages = consumed;
-      return { items, nextCursor: next };
+      return { items, nextCursor: next, consumed };
     }
     async function readTopics() {
       const items: Topic[] = []; let next = ''; let consumed = 0;
-      for (let index = 0; index < topicPages.current || !!boundaries.topics && !items.some(item => item.id === boundaries.topics); index++) {
+      for (let index = 0; index < projectWindow.current.topicPages || !!boundaries.topics && !items.some(item => item.id === boundaries.topics); index++) {
         const page = await request<{ items: Topic[]; nextCursor?: string }>(`/api/projects/${encodeURIComponent(id)}/topics?limit=25&search=${encodeURIComponent(projectSearch)}${next ? `&cursor=${encodeURIComponent(next)}` : ''}`, 'GET', undefined, 15000, controller.signal);
         if (page.nextCursor && page.nextCursor === next) throw new Error('Topic pagination did not advance. Retry.');
         items.push(...page.items); consumed++; next = page.nextCursor ?? ''; if (!next) break;
       }
-      if (!controller.signal.aborted) topicPages.current = consumed;
-      return { items, nextCursor: next };
+      return { items, nextCursor: next, consumed };
     }
     async function load() {
       if (pending) { again = true; return; } pending = true;
       setProjectPage(value => ({ ...value, busy: true }));
       try {
-        const [page, topics] = await Promise.all([
-          readWindow(),
-          readTopics(),
+        const [sessionsResult, topicsResult] = await Promise.allSettled([
+          retryRead(readWindow, controller.signal),
+          retryRead(readTopics, controller.signal),
         ]);
         if (controller.signal.aborted) return;
+        if (sessionsResult.status === 'rejected') throw sessionsResult.reason;
+        if (topicsResult.status === 'rejected') throw topicsResult.reason;
+        const page = sessionsResult.value, topics = topicsResult.value;
+        projectWindow.current = { key, pages: page.consumed, topicPages: topics.consumed };
         boundaries.sessions = page.items.at(-1)?.id; boundaries.topics = topics.items.at(-1)?.id;
         const sidebar = shell.current?.querySelector<HTMLElement>('.workspace-list');
         if (sidebar) sidebarRestore.current = captureScrollAnchor(sidebar, '.session-row, .topic-heading');
@@ -629,11 +633,9 @@ export function App() {
         projectMetadataIds.current = listed;
         setEngine(current => ({ ...current, projects: current.projects.map(p => p.id === id ? { ...p, topics: topics.items, topicOrder: topics.items.map(t => t.id) } : { ...p, topics: undefined, topicOrder: undefined }), sessions: mergeSessions(current.sessions.filter(s => listed.has(s.id) || metadataPins.current.has(s.id) || activityIds.current.has(s.id)), page.items.map(normalizeSessionMetadata)) }));
         setProjectPage({ id, next: page.nextCursor ?? '', topicsNext: topics.nextCursor ?? '', busy: false });
-        setConnectionError('');
         setProjectPagingError('');
       } catch (error) {
-        if (!controller.signal.aborted && error instanceof EngineRequestError && error.status === 409 && (projectWindow.current.start || topicWindow.current.cursor)) { projectWindow.current.start = ''; topicWindow.current.cursor = ''; again = true; }
-        else if (!controller.signal.aborted) { setConnectionError(errorMessage(error)); setProjectPagingError(errorMessage(error)); }
+        if (!controller.signal.aborted) setProjectPagingError(errorMessage(error));
       }
       finally { pending = false; if (!controller.signal.aborted) setProjectPage(value => ({ ...value, busy: false })); if (again && !controller.signal.aborted) { again = false; void load(); } }
     }
@@ -643,10 +645,10 @@ export function App() {
     return () => { controller.abort(); clearTimeout(timer); unsubscribe(); projectReader.current = undefined; };
   }, [loaded, project?.id, generalView, pageVisible, refreshVersion, projectSearch]);
 
-  async function loadMoreProject(topics = false) {
+  function loadMoreProject(expanded: boolean) {
     if (!project || projectPage.id !== project.id || projectPage.busy) return;
-    const id = project.id; const cursor = topics ? projectPage.topicsNext : projectPage.next; if (!cursor) return;
-    if (topics) topicPages.current++; else projectWindow.current.pages++;
+    if (expanded && projectPage.next) projectWindow.current.pages++;
+    if (projectPage.topicsNext) projectWindow.current.topicPages++;
     projectReader.current?.();
   }
 
@@ -727,8 +729,14 @@ export function App() {
     }
   }
   function renderGraphProgress(target: Session) {
+    const blocked = target.graph?.blockedResult;
+    const review = blocked && <div className="chat-graph-progress" role="status">
+      <span className="chat-graph-progress-name">{blocked.graphId} · {blocked.status}</span>
+      <span>Provider policy blocked chat processing. Result saved. Automatic delivery stopped.</span>
+      <GraphResultButton key={blocked.runId} sessionId={target.id} runId={blocked.runId} onReview={applyGraph} />
+    </div>;
     const run = target.graph?.run;
-    if (!run?.active) return null;
+    if (!run?.active) return review;
     const waiting = new Set(target.graph?.requests.filter(item => item.runId === run.id).map(item => item.nodeId));
     const progress = [
       { status: 'Running', ids: run.activeNodeIds.filter(id => !waiting.has(id)) },
@@ -738,11 +746,11 @@ export function App() {
       const node = run.snapshot.definition.nodes[id];
       return node?.name || (node?.type === 'join' ? `Join · ${node.agent || id}` : node?.agent || id);
     }).join(', ')}`);
-    return <div className="chat-graph-progress" role="status" aria-atomic="true">
+    return <>{review}<div className="chat-graph-progress" role="status" aria-atomic="true">
       <span className="chat-graph-progress-name">{run.snapshot.definition.name || run.graphId}</span>
       {(progress.length ? progress : [run.status === 'starting' ? 'Starting' : run.status === 'ending' ? 'Finishing' : run.status === 'running' ? 'Running' : '']).filter(Boolean).map(item => <span key={item}>{item}</span>)}
       <GraphRunControl run={run} pending={!!graphControls[run.id]?.pending} error={graphControls[run.id]?.error ?? ''} onControl={control => void controlGraph(target.id, run.id, control)} />
-    </div>;
+    </div></>;
   }
   const streamSet = new Set<string>();
   if (pageVisible) {
@@ -1333,8 +1341,10 @@ export function App() {
     <ProjectRail projects={projects} sessions={sessions} activeId={boardView ? boardProjectId : generalView || dashboardView ? '' : project?.id ?? ''} dashboardActive={dashboardView} onDashboard={() => { navigation.current += 1; setSidebarOpen(false); setOverlaySessionId(''); setView('dashboard'); }} generalActive={generalView} onGeneralAgent={() => { navigation.current += 1; setOverlaySessionId(''); setSidebarOpen(false); setMobileProjectRailOpen(false); setView('general'); }} onSelect={selectProject} onEdit={openProjectEditor} onRemove={target => removeProject(target.id)} onReorder={reorderProject} onAdd={() => void openProjectPicker()} onSettings={() => { setSidebarOpen(false); setSettingsOpen(true); }} />
     {!generalView && sidebarOpen && <button className="panel-backdrop" aria-label="Close side panel" onClick={() => setSidebarOpen(false)} />}
     {!generalView && !boardView && !dashboardView && project && <WorkspaceSidebar key={`sidebar:${project.id}`} project={project} sessions={projectSessions} activeId={view === 'chat' ? activeId : ''} activeSection={view} collapsed={topicCollapseState(workspaceNavigation, project)} archivedCollapsed={collapsedArchivedProjects.includes(project.id)} onSearchChange={setProjectSearch}
-      sessionsComplete={projectPage.id === project.id && !projectPage.next && !projectPage.busy}
-      paging={expanded => <><AutoPage hasMore={expanded && projectPage.id === project.id && !!projectPage.next} cursor={`${project.id}/${projectSearch}/sessions/${projectPage.next}`} busy={projectPage.busy} error={projectPagingError} onLoad={() => void loadMoreProject()} onRetry={() => projectReader.current?.()} /><AutoPage hasMore={projectPage.id === project.id && !!projectPage.topicsNext} cursor={`${project.id}/${projectSearch}/topics/${projectPage.topicsNext}`} busy={projectPage.busy} error={projectPagingError} onLoad={() => void loadMoreProject(true)} onRetry={() => projectReader.current?.()} /></>}
+      sessionsComplete={projectPage.id === project.id && !projectPage.next && !projectPage.busy && !projectPagingError}
+      paging={expanded => <AutoPage revalidates hasMore={projectPage.id === project.id && !!(expanded && projectPage.next || projectPage.topicsNext)}
+        cursor={`${project.id}/${projectSearch}/${expanded ? projectPage.next : ''}/${projectPage.topicsNext}`} busy={projectPage.busy} error={projectPagingError}
+        onLoad={() => loadMoreProject(expanded)} onRetry={() => projectReader.current?.()} />}
       onCollapsedChange={topics => setWorkspaceNavigation(current => ({ ...current, collapsedTopics: { ...current.collapsedTopics, [project.id]: typeof topics === 'function' ? topics(topicCollapseState(current, project)) : topics } }))}
       onArchivedCollapsedChange={collapsed => setWorkspaceNavigation(current => ({ ...current, collapsedArchivedProjects: collapsed ? [...new Set([...current.collapsedArchivedProjects, project.id])] : current.collapsedArchivedProjects.filter(id => id !== project.id) }))}
       onNew={newSession} onDelete={setDeletingSession} onRename={setRenamingSession} onEditTopic={topic => setEditingTopic({ projectId: project.id, topic })}
@@ -1347,7 +1357,7 @@ export function App() {
       onClose={() => setSidebarOpen(false)} onAgents={() => { navigation.current += 1; setAgentsVisit(current => current + 1); setView('agents'); setSidebarOpen(false); }} onGraphs={() => { navigation.current += 1; setGraphsVisit(current => current + 1); setView('graphs'); setSidebarOpen(false); }} onProjectSettings={openProjectSettings} onActivityBoard={() => openBoard(project.id)} hasTaskProvider={tasksBoard.config?.connections.some(c => c.projectId === project.id) ?? false} />}
     <main className="main-panel">
       {!(IS_MOBILE_HOST && generalView) && <header className="session-header"><div id="workspace-header-leading" className="header-leading">{!generalView && !boardView && !dashboardView && project && (IS_MOBILE_HOST && view === 'chat' && session ? <IconButton label="Back to sessions" className="mobile-session-back" onClick={() => { navigation.current += 1; setSidebarOpen(false); setMobileNavigationOpen(true); }}><ArrowLeft /></IconButton> : <IconButton label="Open sessions" className="mobile-nav" onClick={() => setSidebarOpen(true)}><PanelLeft /></IconButton>)}<h1>{dashboardView ? 'Dashboard' : boardView ? 'Tasks' : generalView ? 'KLM Agent' : view === 'chat' && session ? <button className="session-title-button" title="Rename session" onClick={() => setRenamingSession(session)}>{session.title}</button> : view === 'design' ? 'Design system' : view === 'agents' ? 'Agents' : view === 'graphs' ? 'Graphs' : project?.name ?? 'KLM'}</h1>{view === 'chat' && session && gitBranch && <span className="mode-label session-header-branch" title={gitBranch}><GitBranch aria-hidden="true" /><span>{gitBranch}</span></span>}</div><div id="workspace-header-actions" className="header-actions">
-        {session && chatView && <Button size="sm" className="export-button" onClick={exportSession}>Session log<Download /></Button>}
+        {session && chatView && <Button size="sm" className="export-button" aria-label="Session log" title="Session log" onClick={exportSession}><span>Session log</span><Download /></Button>}
         {focusEnabled && <IconButton label="Minimize window" className="focus-minimize-button" onClick={() => setFocusMinimized(true)}><Minus /></IconButton>}
         {IS_DESKTOP ? <IconButton label="Focus" onClick={() => void focus()}><Focus /></IconButton> : !IS_MOBILE_HOST && <IconButton label={focusMaximized ? 'Restore window' : 'Maximize window'} aria-pressed={focusMaximized} onClick={() => setFocusMaximized(current => !current)}>{focusMaximized ? <Minimize2 /> : <Maximize2 />}</IconButton>}
         {session && view === 'chat' && <IconButton label={sideOpen ? 'Close side agent' : 'Open side agent'} aria-expanded={sideOpen} onClick={() => { setSideOpen(!sideOpen); setSidebarOpen(false); }}><PanelRight /></IconButton>}

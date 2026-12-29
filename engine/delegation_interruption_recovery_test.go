@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+	"time"
 )
 
 func interruptedDelegationFixture(t *testing.T, scenario string) (*app, context.Context, Session, DelegationBatchRecord, DelegationInvocationRecord) {
@@ -15,7 +16,14 @@ func interruptedDelegationFixture(t *testing.T, scenario string) (*app, context.
 	batch.NativeCall.TurnID = ""
 	item.DispatchAttempted, item.NativeAccepted, item.NativeSessionID = true, true, "native-child"
 	finality := DelegationFinality{ProcessesDrained: true, ToolCallsSettled: true}
+	outcome, message := DelegationFinalityUnconfirmed, "context canceled"
 	switch scenario {
+	case "engine restart", "Windows reboot", "pending MCP":
+		outcome, message, finality = DelegationInterrupted, delegationRestartMessage, DelegationFinality{}
+		item.StartedAt = now()
+		if scenario != "engine restart" {
+			item.StartedAt = delegationBootTime().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+		}
 	case "process unknown":
 		finality.ProcessesDrained = false
 	case "tool unknown":
@@ -45,7 +53,14 @@ func interruptedDelegationFixture(t *testing.T, scenario string) (*app, context.
 		if err := st.putRoot("native_sessions", child.ID, nativeSession{ID: nativeID}); err != nil {
 			return err
 		}
-		if err := st.finishDelegationItem(item.ID, DelegationFinalityUnconfirmed, finality, "Partial work, not confirmed complete", "context canceled", 0); err != nil {
+		if scenario == "pending MCP" {
+			e := event("mcp", "Pending remote operation")
+			e.Status = "running"
+			if _, err := st.appendEvent(child.ID, e); err != nil {
+				return err
+			}
+		}
+		if err := st.finishDelegationItem(item.ID, outcome, finality, "Partial work, not confirmed complete", message, 0); err != nil {
 			return err
 		}
 		if _, err := st.settleDelegation(batch.ID); err != nil {
@@ -76,7 +91,11 @@ func interruptedDelegationFixture(t *testing.T, scenario string) (*app, context.
 }
 
 func TestDelegationInterruptionRecovery(t *testing.T) {
-	for _, scenario := range []string{"stopped", "active parent", "active child", "retained runtime", "process unknown", "tool unknown", "remote call unknown", "native changed", "alias changed", "stale revision", "foreign owner"} {
+	scenarios := []string{"stopped", "active parent", "active child", "retained runtime", "process unknown", "tool unknown", "remote call unknown", "native changed", "alias changed", "stale revision", "foreign owner", "engine restart"}
+	if !delegationBootTime().IsZero() {
+		scenarios = append(scenarios, "Windows reboot", "pending MCP")
+	}
+	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			a, ctx, parent, batch, item := interruptedDelegationFixture(t, scenario)
 			owner, revision := parent.ID, batch.Revision
@@ -111,7 +130,7 @@ func TestDelegationInterruptionRecovery(t *testing.T) {
 			_, err := a.store.sessionTransaction(ctx, func(st *sqliteSessionTx) error {
 				return a.recoverDelegationInterruption(st, owner, batch.ID, revision)
 			})
-			success := scenario == "stopped"
+			success := scenario == "stopped" || scenario == "Windows reboot"
 			if (err == nil) != success {
 				t.Fatalf("success=%v err=%v", success, err)
 			}

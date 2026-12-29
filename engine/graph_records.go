@@ -213,11 +213,25 @@ type RunNotification struct {
 	ID             string `json:"id"` // stable across uncertain redelivery, graph-result:<runID>
 	RunID          string `json:"runId"`
 	ConversationID string `json:"conversationId"`
-	Status         string `json:"status"` // pending | delivering | delivered
+	Status         string `json:"status"` // pending | delivering | delivered | blocked | manual
+	BlockCode      string `json:"blockCode,omitempty"`
+	BlockedAt      string `json:"blockedAt,omitempty"`
+	ReviewedAt     string `json:"reviewedAt,omitempty"`
 	TurnID         string `json:"turnId,omitempty"`
 	Attempts       uint64 `json:"attempts"`
 	CreatedAt      string `json:"createdAt"`
 	DeliveredAt    string `json:"deliveredAt,omitempty"`
+}
+
+func (n RunNotification) validStatus() bool {
+	switch n.Status {
+	case "pending", "delivering", "delivered":
+		return n.BlockCode == "" && n.BlockedAt == "" && n.ReviewedAt == ""
+	case "blocked", "manual":
+		return n.BlockCode == "cyber_policy" && validGraphTime(n.BlockedAt) && n.TurnID != "" && n.RetryAfter == "" && n.DeliveredAt == "" &&
+			(n.Status == "blocked" && n.ReviewedAt == "" || n.Status == "manual" && n.RunID != "" && validGraphTime(n.ReviewedAt))
+	}
+	return false
 }
 
 // Public projections contain neither native histories nor node event payloads.
@@ -976,7 +990,7 @@ func validateGraphRecordsCached(d *diskState, cache map[string]validatedGraphSna
 	}
 	notified := map[string]bool{}
 	for _, notification := range d.GraphNotifications {
-		if !claim(notification.ID) || !validGraphTime(notification.CreatedAt) || !slices.Contains([]string{"pending", "delivering", "delivered"}, notification.Status) {
+		if !claim(notification.ID) || !validGraphTime(notification.CreatedAt) || !notification.validStatus() {
 			return bad("notification", notification.ID)
 		}
 		if notification.Kind == "activity_error" {

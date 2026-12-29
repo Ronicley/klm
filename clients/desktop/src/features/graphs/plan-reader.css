@@ -19,6 +19,10 @@
 .plan-reader-key input { flex: 1; min-width: 0; }
 .graph-run-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .graph-run-payload > div + div { margin-top: 12px; }
+.settings-dialog.graph-result-dialog { width: min(760px, calc(100vw - 32px)); max-height: 90dvh; overflow-wrap: anywhere; }
+.graph-result-dialog .graph-run-payload { height: auto; max-height: 45dvh; overflow-y: auto; padding: 10px 16px; background: var(--color-code); font-size: var(--text-sm); }
+.graph-result-dialog .graph-run-payload:empty { display: none; }
+.graph-result-dialog pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 @media (max-width: 640px) {
   .settings-dialog.plan-reader { width: calc(100vw - 12px); height: calc(100dvh - 12px); max-height: calc(100dvh - 12px); }
   .plan-reader-heading, .plan-reader-toolbar, .plan-reader-footer { padding-inline: 12px; }

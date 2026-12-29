@@ -154,6 +154,7 @@ export type ConversationGraphState = {
   revision: Revision;
   run: GraphRunProjection | null;
   lastRun?: GraphRunProjection;
+  blockedResult?: { runId: string; graphId: string; status: string };
   requests: GraphRequestProjection[];
   requestsHasMore?: boolean; requestsNextOffset?: number;
 };

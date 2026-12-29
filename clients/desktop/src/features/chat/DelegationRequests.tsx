@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AutoPage } from '../pagination/AutoPage';
-import { Button } from '../../design-system/Button';
+import { retryRead } from '../pagination/retryRead';
 import { request, type DelegationRequest, type PermissionRequest, type QuestionRequest, type Session, type SessionResponse } from '../../engine';
 import { PermissionCard } from './PermissionCard';
 import { QuestionCard } from './QuestionCard';
@@ -18,7 +18,7 @@ export function DelegationRequests({ session, projectName, onSnapshot }: { sessi
       try {
         let after = ''; let result: Page = { items: [], hasMore: false, nextAfterId: '' }; const items: DelegationRequest[] = [];
         for (let index = 0; index < pages; index++) {
-          result = await request<Page>(`/api/sessions/${encodeURIComponent(session.id)}/delegation/requests?limit=25&afterId=${encodeURIComponent(after)}`, 'GET', undefined, 15000, controller.signal);
+          result = await retryRead(() => request<Page>(`/api/sessions/${encodeURIComponent(session.id)}/delegation/requests?limit=25&afterId=${encodeURIComponent(after)}`, 'GET', undefined, 15000, controller.signal), controller.signal);
           if (result.hasMore && result.nextAfterId === after) throw new Error('Child request pagination did not advance. Retry.');
           items.push(...result.items); after = result.nextAfterId; if (!result.hasMore) break;
         }
@@ -37,7 +37,6 @@ export function DelegationRequests({ session, projectName, onSnapshot }: { sessi
     {!!page?.items.length && <div className="permission-queue" aria-label="Child requests">{page.items.map(item => item.kind === 'permission'
     ? <PermissionCard key={`${item.childSessionId}/${item.request.id}`} permission={item.request as PermissionRequest} sessionId={session.id} projectName={projectName} origin={`Subagent · ${item.childTitle || item.childSessionId.slice(0, 8)}`} onResolved={resolved} />
     : <QuestionCard key={`${item.childSessionId}/${item.request.id}`} question={item.request as QuestionRequest} sessionId={session.id} origin={`Subagent · ${item.childTitle || item.childSessionId.slice(0, 8)}`} onResolved={resolved} />)}</div>}
-    <AutoPage hasMore={!!page?.hasMore} cursor={`${session.id}/${page?.nextAfterId}`} busy={loading} error={error} onLoad={() => setPages(value => value + 1)} onRetry={() => setReload(value => value + 1)} />
-    {error && <p className="form-error" role="alert">{error}<Button size="sm" onClick={() => setReload(value => value + 1)}>Retry</Button></p>}
+    <AutoPage revalidates hasMore={!!page?.hasMore} cursor={`${session.id}/${page?.nextAfterId}`} busy={loading} error={error} onLoad={() => setPages(value => value + 1)} onRetry={() => setReload(value => value + 1)} />
   </>;
 }

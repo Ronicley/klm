@@ -25,8 +25,74 @@ func (st *sqliteSessionTx) graphHTTPMain(id string) (Session, error) {
 	}
 	return s, nil
 }
+func (st *sqliteSessionTx) resultNotification(run GraphRun) (RunNotification, error) {
+	var n RunNotification
+	var key string
+	err := st.tx.QueryRowContext(st.ctx, `SELECT id FROM data_graph_notifications WHERE x_runId=? AND x_conversationId=? AND x_kind<>'activity_error'`, run.ID, run.ConversationID).Scan(&key)
+	if err != nil {
+		return n, err
+	}
+	err = decodeSQLiteRecord(st.ctx, st.tx, "graph_notifications", key, 1<<20, &n)
+	return n, err
+}
+
+// Human takeover is a local receipt, never a prompt, graph retry or objective assessment.
+func (a *app) reviewGraphResult(w http.ResponseWriter, req *http.Request) {
+	if a.store == nil {
+		fail(w, 503, "Graph review requires SQLite storage.")
+		return
+	}
+	id := req.PathValue("id")
+	a.mu.Lock()
+	err := a.writeSQLLocked(req.Context(), func(st *sqliteSessionTx) error {
+		s, err := st.graphHTTPMain(id)
+		if err != nil {
+			return err
+		}
+		run, err := st.graphRun(id, req.PathValue("runId"))
+		if err != nil {
+			return err
+		}
+		if graphRunActive(run.Status) || run.Result == nil {
+			return controlError(409, "This run has no settled result.")
+		}
+		n, err := st.resultNotification(run)
+		if err != nil || n.Status == "manual" {
+			return err
+		}
+		if n.Status != "blocked" {
+			return controlError(409, "Processing is not blocked for this result.")
+		}
+		archived, err := st.effectivelyArchived(s)
+		if err != nil {
+			return err
+		}
+		if archived || a.runs[id] != nil {
+			return controlError(409, "Manual review requires an idle, unarchived chat.")
+		}
+		n.Status, n.ReviewedAt = "manual", now()
+		if err := st.putRoot("graph_notifications", n.ID, n); err != nil {
+			return err
+		}
+		entry := event("status", "Manual review started for "+run.GraphID+" · "+run.ID+". Automatic delivery remains off.")
+		entry.Status = "warning"
+		entry.Data = map[string]any{"reviewedRunId": run.ID, "conversationId": id}
+		if _, err := st.appendEvent(id, entry); err != nil {
+			return err
+		}
+		s.UpdatedAt = entry.CreatedAt
+		return st.putSessionMeta(s)
+	})
+	a.mu.Unlock()
+	if err != nil {
+		sqlHTTPError(w, err)
+		return
+	}
+	a.getSQLConversationGraph(w, req)
+}
+
 func (a *app) getSQLGraphRun(w http.ResponseWriter, r *http.Request) {
-	var result any
+	var result map[string]any
 	err := a.store.readSnapshot(r.Context(), func(tx *sql.Tx) error {
 		st := &sqliteSessionTx{ctx: r.Context(), tx: tx}
 		run, err := st.graphRunRecord(r.PathValue("runID"))
@@ -37,6 +103,33 @@ func (a *app) getSQLGraphRun(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		result = map[string]any{"id": run.ID, "activityId": run.ActivityID, "conversationId": run.ConversationID, "graphId": run.GraphID, "status": graphRunStatus(run), "active": graphRunActive(run.Status), "revision": sqliteRevision(run.Revision), "result": run.Result, "createdAt": run.CreatedAt, "endedAt": run.EndedAt}
+		if graphRunActive(run.Status) {
+			return nil
+		}
+		n, err := st.resultNotification(run)
+		if err != nil {
+			return err
+		}
+		result["processing"] = map[string]string{"status": n.Status, "code": n.BlockCode, "blockedAt": n.BlockedAt, "reviewedAt": n.ReviewedAt, "attempts": strconv.FormatUint(n.Attempts, 10)}
+		// Output mappings may omit evidence present in the accepted submission.
+		if run.Result != nil && run.Result.Choice != nil {
+			choice := run.Result.Choice
+			var key string
+			err := tx.QueryRowContext(st.ctx, `SELECT id FROM data_graph_activations WHERE x_runId=? AND status='completed' AND x_submission_choice_origin=? AND x_submission_choice_id=? AND x_submission_acceptedAt<>'' ORDER BY position DESC LIMIT 1`, run.ID, choice.Origin, choice.ID).Scan(&key)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			x, err := st.graphActivation(key)
+			if err != nil {
+				return err
+			}
+			if x.Submission != nil {
+				result["submission"] = map[string]any{"nodeId": x.NodeID, "activationId": x.ID, "acceptedAt": x.Submission.AcceptedAt, "payload": x.Submission.Payload}
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -69,6 +162,13 @@ func (a *app) getSQLConversationGraph(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		result["revision"] = revision
+		var blockedID, blockedGraph, blockedStatus string
+		err = tx.QueryRowContext(st.ctx, `SELECT r.id,r.x_graphId,r.status FROM data_graph_notifications n JOIN data_graph_runs r ON r.id=n.x_runId WHERE n.x_conversationId=? AND r.x_conversationId=? AND n.status='blocked' ORDER BY n.position LIMIT 1`, s.ID, s.ID).Scan(&blockedID, &blockedGraph, &blockedStatus)
+		if err == nil {
+			result["blockedResult"] = map[string]string{"runId": blockedID, "graphId": blockedGraph, "status": blockedStatus}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		var id string
 		err = tx.QueryRowContext(st.ctx, `SELECT id FROM data_graph_runs WHERE x_conversationId=? ORDER BY (status IN ('starting','running','ending')) DESC,position DESC LIMIT 1`, s.ID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {

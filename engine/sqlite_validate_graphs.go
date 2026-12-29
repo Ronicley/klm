@@ -580,7 +580,7 @@ func (v sqliteValidation) validateGraphWorkspacesAndNotifications() error {
 		if err := v.get("graph_notifications", id, &n); err != nil {
 			return err
 		}
-		if !validGraphTime(n.CreatedAt) || !slices.Contains([]string{"pending", "delivering", "delivered"}, n.Status) {
+		if !validGraphTime(n.CreatedAt) || !n.validStatus() {
 			return errors.New("invalid graph notification")
 		}
 		if n.Kind == "activity_error" {

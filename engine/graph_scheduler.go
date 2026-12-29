@@ -347,49 +347,51 @@ func (a *app) scheduleGraphNotificationsLocked() {
 	}
 }
 
+var errGraphNotificationPolicy = errors.New("Provider policy blocked graph notification processing (cyber_policy). Automatic delivery stopped.")
+
+func (n *RunNotification) settle(result GraphAdapterResult) bool {
+	if n == nil || n.Status != "delivering" {
+		return false
+	}
+	switch {
+	case errors.Is(result.Error, errGraphNotificationPolicy):
+		n.Status, n.BlockCode, n.BlockedAt = "blocked", "cyber_policy", now()
+		n.Error, n.RetryAfter = errGraphNotificationPolicy.Error(), ""
+	case result.Outcome == "completed" && result.Error == nil:
+		n.Status, n.DeliveredAt, n.Error = "delivered", now(), ""
+	default:
+		n.Status = "pending"
+		n.RetryAfter = time.Now().Add(30 * time.Second).UTC().Format(time.RFC3339Nano)
+		if result.Error != nil {
+			n.Error = result.Error.Error()
+		}
+	}
+	return true
+}
+
 func (a *app) graphNotificationFinished(id string, result GraphAdapterResult) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	_ = a.settleGraphNotificationLocked(id, result)
+	a.scheduleLinkedLocked()
+}
+
+func (a *app) settleGraphNotificationLocked(id string, result GraphAdapterResult) error {
 	if a.store != nil {
-		_ = a.persistSQLGraphLocked(func(st *sqliteSessionTx) error {
+		return a.persistSQLGraphLocked(func(st *sqliteSessionTx) error {
 			var n RunNotification
 			if err := decodeSQLiteRecord(st.ctx, st.tx, "graph_notifications", id, 1<<20, &n); err != nil {
 				return err
 			}
-			if n.Status != "delivering" {
+			if !n.settle(result) {
 				return nil
 			}
-			if result.Outcome == "completed" && result.Error == nil {
-				n.Status, n.DeliveredAt, n.Error = "delivered", now(), ""
-			} else {
-				n.Status = "pending"
-				n.RetryAfter = time.Now().Add(30 * time.Second).UTC().Format(time.RFC3339Nano)
-				if result.Error != nil {
-					n.Error = result.Error.Error()
-				}
-			}
+			st.changes.Sessions[n.ConversationID] = nil
 			return st.putRoot("graph_notifications", id, n)
 		})
-		a.scheduleLinkedLocked()
-		return
 	}
-	_ = a.graphChangeLocked(func(d *diskState) error {
-		n := d.graphNotification(id)
-		if n == nil || n.Status != "delivering" {
-			return nil
-		}
-		// execute has released the native slot before Finished. The session may
-		// already belong to another turn; this turn's result is authoritative.
-		if result.Outcome == "completed" && result.Error == nil {
-			n.Status, n.DeliveredAt, n.Error = "delivered", now(), ""
-		} else {
-			n.Status = "pending"
-			n.RetryAfter = time.Now().Add(30 * time.Second).UTC().Format(time.RFC3339Nano)
-			if result.Error != nil {
-				n.Error = result.Error.Error()
-			}
-		}
+	return a.graphChangeLocked(func(d *diskState) error {
+		d.graphNotification(id).settle(result)
 		return nil
 	})
-	a.scheduleLinkedLocked()
 }

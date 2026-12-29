@@ -29,7 +29,11 @@ func openCodeV2Error(value map[string]any) map[string]any {
 	if name == "aborted" {
 		name = "MessageAbortedError"
 	}
-	return map[string]any{"name": name, "message": str(value, "message")}
+	failure := map[string]any{"name": name, "message": humanError(value["message"])}
+	if openCodeCyberPolicy(value) {
+		failure["code"] = "cyber_policy"
+	}
+	return failure
 }
 
 func openCodeV2Part(sessionID, messageID, id string, content map[string]any, completed any) map[string]any {

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileCode2, FilePenLine, MessagesSquare, Plug, Search, SquareTerminal, Wrench, type LucideIcon } from 'lucide-react';
 import { AgentWork, type AgentWorkActivity, type AgentWorkItemStatus, type AgentWorkStatus, type AgentWorkThought, type AgentWorkTone } from '../../design-system/AgentWork';
 import { Button } from '../../design-system/Button';
@@ -25,8 +25,9 @@ function isHiddenStatus(event: EngineEvent) {
   return event.type === 'status' && event.status !== 'warning' && event.status !== 'cancelled';
 }
 
-function projectTimeline(events: EngineEvent[], sessionStatus: Session['status'], updatedAt: string): TimelineItem[] {
+function projectTimeline(events: EngineEvent[], sessionStatus: Session['status'], updatedAt: string, previousGroups: Map<string, string>): TimelineItem[] {
   const items: TimelineItem[] = [];
+  const used = new Set<string>();
   let pending: WorkEvent[] = [];
   let pendingStartedAt = '';
   let lastBoundaryAt = '';
@@ -35,9 +36,14 @@ function projectTimeline(events: EngineEvent[], sessionStatus: Session['status']
     const status: AgentWorkStatus = boundary?.type === 'error' || (!boundary && sessionStatus === 'error')
       ? 'failed'
       : !boundary && sessionStatus === 'running' ? 'running' : 'completed';
+    // Paging can replace either edge of a work group. Keep its expanded state and scroll anchor.
+    const overlap = pending.find(event => previousGroups.has(event.id));
+    const previous = overlap && previousGroups.get(overlap.id);
+    const id = previous && !used.has(previous) ? previous : pending[0].id;
+    used.add(id);
     items.push({
       kind: 'work',
-      id: pending[0].id,
+      id,
       events: pending,
       status,
       startedAt: pendingStartedAt || pending[0].createdAt,
@@ -191,7 +197,14 @@ export function EventSequence({ events, status, updatedAt, renderEvent, showActi
   showActiveWork?: boolean;
   activeWorkStartedAt?: string;
 }) {
-  const items = useMemo(() => projectTimeline(events, status, updatedAt), [events, status, updatedAt]);
+  const groups = useRef(new Map<string, string>());
+  const items = useMemo(() => projectTimeline(events, status, updatedAt, groups.current), [events, status, updatedAt]);
+  useLayoutEffect(() => {
+    groups.current.clear();
+    for (const item of items) if (item.kind === 'work') {
+      for (const event of item.events) groups.current.set(event.id, item.id);
+    }
+  }, [items]);
   const hasActiveWork = items.some(item => item.kind === 'work' && item.status === 'running');
   const lastItem = items.at(-1);
   const responding = lastItem?.kind === 'event' && lastItem.event.type === 'assistant';

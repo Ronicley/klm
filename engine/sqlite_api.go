@@ -654,7 +654,7 @@ func sqlRouteAvailable(pattern string) bool {
 		return true
 	case "GET /api/library", "GET /api/library/mcp/{connectionID}", "POST /api/library/mcp", "PATCH /api/library/mcp/{connectionID}", "POST /api/library/mcp/{connectionID}/test", "POST /api/library/mcp/{connectionID}/oauth", "POST /api/library/mcp/{connectionID}/disconnect", "GET /api/library/mcp/oauth/callback":
 		return true
-	case "GET /api/sessions/{id}/graph", "PATCH /api/sessions/{id}/graph", "GET /api/sessions/{id}/graph/runs/{runId}/nodes/{nodeId}/activity", "GET /api/graph-runs/{runID}", "GET /api/sessions/{id}/graph/content":
+	case "POST /api/sessions/{id}/graph/runs/{runId}/review", "GET /api/sessions/{id}/graph", "PATCH /api/sessions/{id}/graph", "GET /api/sessions/{id}/graph/runs/{runId}/nodes/{nodeId}/activity", "GET /api/graph-runs/{runID}", "GET /api/sessions/{id}/graph/content":
 		return true
 	case "GET /api/filesystem/roots", "GET /api/filesystem/directories", "POST /api/filesystem/directories", "PATCH /api/filesystem/directories", "DELETE /api/filesystem/directories":
 		return true
@@ -681,7 +681,7 @@ func sqlRouteAvailable(pattern string) bool {
 	case "GET /api/health", "GET /api/version", "GET /api/state", "GET /api/auth/session", "POST /api/auth/pair", "GET /api/auth/devices", "DELETE /api/auth/devices/{clientId}", "DELETE /api/auth/devices",
 		"GET /api/settings/access", "PATCH /api/settings/access", "POST /api/engine/restart", "POST /api/dialogs/directory",
 		"POST /api/projects", "PATCH /api/projects/{id}", "DELETE /api/projects/{id}", "GET /api/projects/{id}/sessions", "GET /api/projects/{id}/topics", "POST /api/projects/{id}/topics", "PATCH /api/projects/{id}/topics/{topicId}",
-		"POST /api/sessions", "GET /api/sessions/{id}", "PATCH /api/sessions/{id}", "GET /api/sessions/{id}/history", "GET /api/sessions/{id}/content", "POST /api/general-session":
+		"POST /api/sessions", "GET /api/sessions/{id}", "PATCH /api/sessions/{id}", "GET /api/sessions/{id}/history", "GET /api/sessions/{id}/search", "GET /api/sessions/{id}/content", "POST /api/general-session":
 		return true
 	}
 	return false

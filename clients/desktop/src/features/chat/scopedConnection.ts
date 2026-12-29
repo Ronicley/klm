@@ -1,6 +1,7 @@
 import { createClientEventSource } from '../../clientAuth';
 import { ENGINE_URL, request, type EventPage, type Session, type SessionUpdate } from '../../engine';
 import { historyFollowing, PAGE_SIZE, serializeHistory } from '../pagination/pagination';
+import { retryRead } from '../pagination/retryRead';
 
 export type ScopeNotice = { kind: 'ready' | 'invalidate' | 'reset'; revision: string; scopes?: string[] };
 type Listener = (notice: ScopeNotice) => void;
@@ -70,7 +71,8 @@ if (import.meta.hot) import.meta.hot.dispose(() => { clearTimeout(timer); source
 export async function readConversationWindow(id: string, current: Session | undefined, signal: AbortSignal, reset = false): Promise<SessionUpdate> {
   return serializeHistory(id, async () => {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
-  const session = await request<Session>(`${base}?limit=25`, 'GET', undefined, 15000, signal);
+  const read = <T>(path: string) => retryRead(() => request<T>(path, 'GET', undefined, 15000, signal), signal);
+  const session = await read<Session>(`${base}?limit=25`);
   const old = current?.history;
   let page: EventPage;
   if (old && current.events.length && (!historyFollowing(id) || old.hasNewer)) {
@@ -79,13 +81,13 @@ export async function readConversationWindow(id: string, current: Session | unde
     let after = old.startIndex - 1;
     do {
       const limit = Math.min(PAGE_SIZE, end - after - 1);
-      const next = await request<EventPage>(`${base}/history?limit=${limit}${after >= 0 ? `&after=${after}` : `&before=${limit}`}`, 'GET', undefined, 15000, signal);
+      const next = await read<EventPage>(`${base}/history?limit=${limit}${after >= 0 ? `&after=${after}` : `&before=${limit}`}`);
       if (!next.events?.length || next.endIndex <= after + 1) break;
       pages.push(next); after = next.endIndex - 1;
     } while (after + 1 < end);
     const first = pages[0]; const last = pages.at(-1);
     page = first && last ? { ...first, revision: last.revision, total: last.total, events: pages.flatMap(value => value.events ?? []), endIndex: last.endIndex, afterCursor: last.afterCursor, hasNewer: last.hasNewer } : { sessionId: id, revision: old.revision, startIndex: old.startIndex, endIndex: old.startIndex, total: old.total, events: [], hasMore: old.hasMore, hasNewer: old.hasNewer };
-  } else page = await request<EventPage>(`${base}/history?limit=${PAGE_SIZE}`, 'GET', undefined, 15000, signal);
+  } else page = await read<EventPage>(`${base}/history?limit=${PAGE_SIZE}`);
   return { kind: 'reset', windowRefresh: !reset, revision: page.revision, summary: session, history: page, changes: [], total: page.total };
   });
 }

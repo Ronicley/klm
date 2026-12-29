@@ -1,5 +1,26 @@
 package main
 
+import "time"
+
+// A reboot ends local processes. It cannot confirm remote effects or release the child lease.
+func (st *sqliteSessionTx) interruptedBeforeBoot(item DelegationInvocationRecord, boot time.Time) (bool, error) {
+	if boot.IsZero() || item.Outcome != DelegationInterrupted || item.Error != delegationRestartMessage ||
+		!item.NativeAccepted || !item.DispatchAttempted || item.Capture.Config.Harness != "opencode" {
+		return false, nil
+	}
+	started, err := time.Parse(time.RFC3339Nano, item.StartedAt)
+	if err != nil || started.IsZero() || !started.Before(boot) {
+		return false, nil
+	}
+	child, err := st.delegationChild(item.ChildSessionID)
+	if err != nil || !child.Quarantined || child.ActiveInvocationID != item.ID || child.ParentSessionID != item.ParentSessionID {
+		return false, err
+	}
+	var pending bool
+	err = st.tx.QueryRowContext(st.ctx, `SELECT EXISTS(SELECT 1 FROM data_session_events WHERE owner_id=? AND position>=? AND kind IN ('tool','mcp') AND status NOT IN ('completed','error'))`, item.ChildSessionID, item.EventStart).Scan(&pending)
+	return !pending, err
+}
+
 // Explicit interruption recovery releases only the parent, never the original child lease or its outcome.
 // Caller holds app.mu; the SQL transaction owns the complete durable recovery receipt.
 func (a *app) recoverDelegationInterruption(st *sqliteSessionTx, ownerID, batchID, revision string) error {
@@ -38,13 +59,25 @@ func (a *app) recoverDelegationInterruption(st *sqliteSessionTx, ownerID, batchI
 	if err != nil || digest != batch.ResultDigest {
 		return controlError(409, "The interrupted result no longer matches its receipt.")
 	}
+	boot := delegationBootTime()
+	var afterReboot bool
 	for _, item := range members {
 		meta, err := st.sessionMeta(item.ChildSessionID)
 		if err != nil {
 			return err
 		}
-		if meta.Status == "running" || a.runs[meta.ID] != nil || a.runtimes[meta.ID] != nil || !item.Finality.ProcessesDrained || !item.Finality.ToolCallsSettled || len(item.Finality.UncertainToolCalls) != 0 || !item.Finality.NativeSettled && item.Capture.Config.Harness != "opencode" {
+		if meta.Status == "running" || a.runs[meta.ID] != nil || a.runtimes[meta.ID] != nil || len(item.Finality.UncertainToolCalls) != 0 || !item.Finality.NativeSettled && item.Capture.Config.Harness != "opencode" {
 			return controlError(409, "A child process or tool remains active or unconfirmed. The session stays blocked.")
+		}
+		if !item.Finality.ProcessesDrained || !item.Finality.ToolCallsSettled {
+			ok, err := st.interruptedBeforeBoot(item, boot)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return controlError(409, "A child process or tool remains active or unconfirmed. The session stays blocked.")
+			}
+			afterReboot = true
 		}
 		childNative, err := st.native(meta.ID)
 		if err != nil {
@@ -58,6 +91,10 @@ func (a *app) recoverDelegationInterruption(st *sqliteSessionTx, ownerID, batchI
 	notice := event("status", "Subagent execution was interrupted, not confirmed complete. Review existing changes before continuing; no work was replayed.")
 	notice.Title, notice.Status = "Session recovered after interruption", "completed"
 	notice.Data = map[string]any{"batchId": batch.ID, "batchRevision": batch.Revision, "resultDigest": batch.ResultDigest, "outcome": DelegationInterrupted, "originalResult": result}
+	if afterReboot {
+		notice.Data["bootTime"] = boot.UTC().Format(time.RFC3339Nano)
+		notice.Text += " Check remote actions before retrying them."
+	}
 	if _, err := st.appendEvent(owner.ID, notice); err != nil {
 		return err
 	}

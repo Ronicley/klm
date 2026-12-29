@@ -2,6 +2,7 @@ import { Atom, CircleAlert, Plug, Terminal, Wrench } from 'lucide-react';
 import { legacyImageFiles, type EngineEvent } from '../../engine';
 import { ChatMessage } from './ChatMessage';
 import { SessionSpawnEvent } from './SessionSpawnEvent';
+import { GraphResultButton } from '../graphs/GraphResultButton';
 
 export function SessionEvent({ event, onFavorite, onRevert }: { event: EngineEvent; onFavorite?: (favorite: boolean) => Promise<void>; onRevert?: (text?: string) => Promise<void> }) {
   const origin = event.data?.origin as { title?: string; sessionId?: string; kind?: string } | undefined;
@@ -15,6 +16,7 @@ export function SessionEvent({ event, onFavorite, onRevert }: { event: EngineEve
     <ChatMessage message={{ id: event.id, role: event.type === 'agent_prompt' ? 'user' : event.type, text: event.text, status: event.status, favorite: event.favorite, mentions: event.data?.mentions, mentionPreparation: event.data?.mentionPreparation, files: [...(event.data?.files ?? []), ...legacyImageFiles(event.data?.images)] }} senderLabel={event.type === 'agent_prompt' ? automationLabel || `${originLabel} from ${origin?.title ?? 'another session'}` : undefined} onFavorite={onFavorite} onRevert={onRevert} editable={event.type === 'user' || event.type === 'agent_prompt'} />
   </div>;
   if (event.type === 'error') return <div className="event-error" role="alert"><CircleAlert /><div><strong>{event.title || 'Harness error'}</strong><p>{event.text}</p></div></div>;
+  if (event.type === 'status' && typeof event.data?.reviewedRunId === 'string' && typeof event.data.conversationId === 'string') return <div className="event-status">{event.text} <GraphResultButton sessionId={event.data.conversationId} runId={event.data.reviewedRunId} /></div>;
   if (event.type === 'status') return event.status === 'warning' || event.status === 'cancelled' ? <p className="event-status">{event.text || event.title}</p> : null;
   if (event.type === 'reasoning' && !event.text.trim()) return null;
   const Icon = event.type === 'reasoning' ? Atom : event.type === 'command' ? Terminal : event.type === 'mcp' ? Plug : Wrench;

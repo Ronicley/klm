@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+const delegationRestartMessage = "Execution interrupted by engine restart; not replayed."
+
 // Runs before ordinary/graph recovery and readiness. Never dispatches or replays.
 // A restart is not evidence that a dispatched native/remote call settled.
 func recoverDelegationRuntime(ctx context.Context, store *sqliteStore) error {
@@ -37,7 +39,7 @@ func recoverDelegationRuntime(ctx context.Context, store *sqliteStore) error {
 					if !item.DispatchAttempted {
 						finality = DelegationFinality{NativeSettled: true, ProcessesDrained: true, ToolCallsSettled: true}
 					}
-					if err := st.finishDelegationItem(item.ID, DelegationInterrupted, finality, "", "Execution interrupted by engine restart; not replayed.", 0); err != nil {
+					if err := st.finishDelegationItem(item.ID, DelegationInterrupted, finality, "", delegationRestartMessage, 0); err != nil {
 						return err
 					}
 				}

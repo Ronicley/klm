@@ -1588,6 +1588,9 @@ func (p *adapter) runOpenCode(b binary, cwd string, payload submission) (err err
 				if choiceInterrupted && str(object(properties["error"]), "name") == "MessageAbortedError" {
 					continue
 				}
+				if err := p.stopBlockedGraphNotification(properties["error"]); err != nil {
+					return err
+				}
 				return p.failure(map[string]any{"type": typ, "error": properties["error"]})
 			case "message.updated":
 				info := object(properties["info"])
@@ -1842,6 +1845,9 @@ func (p *adapter) runOpenCode(b binary, cwd string, payload submission) (err err
 func (p *adapter) openCodeStepError(info map[string]any, choiceInterrupted bool) error {
 	if str(info, "role") != "assistant" || info["error"] == nil || (choiceInterrupted && str(object(info["error"]), "name") == "MessageAbortedError") {
 		return nil
+	}
+	if err := p.stopBlockedGraphNotification(info["error"]); err != nil {
+		return err
 	}
 	text := humanError(map[string]any{"error": info["error"]})
 	if text == "" {
